@@ -3246,7 +3246,6 @@ input:disabled, select:disabled, textarea:disabled {
               '<p class="small muted" style="margin:6px 0 8px">' + esc(t('surcharge.sectionHint')) + '</p>' +
               '<div class="grid-form">' +
                 '<label class="fld"><span>' + esc(t('surcharge.transportPrice')) + '</span><input id="vcTP" type="number" step="0.01" min="0.01" value="' + esc(vc.transport_price) + '" /></label>' +
-                '<label class="fld"><span>' + esc(t('surcharge.transportPriceUnit')) + '</span><input id="vcTPUnit" value="' + esc(vc.transport_price_unit) + '" placeholder="' + esc(t('surcharge.transportUnitPlaceholder')) + '" /></label>' +
                 '<label class="fld"><span>' + esc(t('surcharge.fuelProportion')) + '</span><input id="vcFuelPct" type="number" step="0.1" min="0.1" max="100" value="' + esc(vc.fuel_proportion_pct) + '" /></label>' +
               '</div></details>' +
             '<div class="row"><button class="btn primary" data-a="viewerAddContract">' + esc(t('admin.addContract')) + '</button></div></div></section>';
@@ -3367,7 +3366,6 @@ input:disabled, select:disabled, textarea:disabled {
             '<p class="small muted" style="margin:6px 0 8px">' + esc(t('surcharge.sectionHint')) + '</p>' +
             '<div class="grid-form">' +
               '<label class="fld"><span>' + esc(t('surcharge.transportPrice')) + '</span><input id="ncTP" type="number" step="0.01" min="0.01" value="' + esc(state.newContract.transport_price) + '" /></label>' +
-              '<label class="fld"><span>' + esc(t('surcharge.transportPriceUnit')) + '</span><input id="ncTPUnit" value="' + esc(state.newContract.transport_price_unit) + '" placeholder="' + esc(t('surcharge.transportUnitPlaceholder')) + '" /></label>' +
               '<label class="fld"><span>' + esc(t('surcharge.fuelProportion')) + '</span><input id="ncFuelPct" type="number" step="0.1" min="0.1" max="100" value="' + esc(state.newContract.fuel_proportion_pct) + '" /></label>' +
             '</div></details>' +
           '<div class="row"><button class="btn primary" data-a="addContract">' + esc(t('admin.addContract')) + '</button></div></div></section>';
