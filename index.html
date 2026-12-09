@@ -3242,12 +3242,6 @@ input:disabled, select:disabled, textarea:disabled {
             '<label class="fld"><span>' + esc(t('fields.endDate')) + '</span><input id="vcEnd" type="date" value="' + esc(vc.openEnded ? '2099-12-31' : vc.end_date) + '"' + (vc.openEnded ? ' disabled' : '') + ' /></label>' +
             '<label class="chk-label" style="align-self:center"><input id="vcOpen" type="checkbox"' + (vc.openEnded ? ' checked' : '') + ' data-c="vcOpen" /> ' + esc(t('fields.openEnded')) + '</label>' +
             '<label class="fld"><span>' + esc(t('fields.note')) + '</span><input id="vcNote" value="' + esc(vc.note) + '" /></label>' +
-            '<details class="surcharge-details" style="grid-column:1 / -1"><summary>' + esc(t('surcharge.sectionTitle')) + '</summary>' +
-              '<p class="small muted" style="margin:6px 0 8px">' + esc(t('surcharge.sectionHint')) + '</p>' +
-              '<div class="grid-form">' +
-                '<label class="fld"><span>' + esc(t('surcharge.transportPrice')) + '</span><input id="vcTP" type="number" step="0.01" min="0.01" value="' + esc(vc.transport_price) + '" /></label>' +
-                '<label class="fld"><span>' + esc(t('surcharge.fuelProportion')) + '</span><input id="vcFuelPct" type="number" step="0.1" min="0.1" max="100" value="' + esc(vc.fuel_proportion_pct) + '" /></label>' +
-              '</div></details>' +
             '<div class="row"><button class="btn primary" data-a="viewerAddContract">' + esc(t('admin.addContract')) + '</button></div></div></section>';
         }
         if (!isExec && state.adjTargetId) {
@@ -3362,12 +3356,6 @@ input:disabled, select:disabled, textarea:disabled {
           '<label class="fld"><span>' + esc(t('fields.endDate')) + '</span><input id="ncEnd" type="date" value="' + esc(state.newContract.openEnded ? '2099-12-31' : state.newContract.end_date) + '"' + (state.newContract.openEnded ? ' disabled' : '') + ' /></label>' +
           '<label class="chk-label" style="align-self:center"><input id="ncOpen" type="checkbox"' + (state.newContract.openEnded ? ' checked' : '') + ' data-c="ncOpen" /> ' + esc(t('fields.openEnded')) + '</label>' +
           '<label class="fld"><span>' + esc(t('fields.note')) + '</span><input id="ncNote" value="' + esc(state.newContract.note) + '" /></label>' +
-          '<details class="surcharge-details" style="grid-column:1 / -1"><summary>' + esc(t('surcharge.sectionTitle')) + '</summary>' +
-            '<p class="small muted" style="margin:6px 0 8px">' + esc(t('surcharge.sectionHint')) + '</p>' +
-            '<div class="grid-form">' +
-              '<label class="fld"><span>' + esc(t('surcharge.transportPrice')) + '</span><input id="ncTP" type="number" step="0.01" min="0.01" value="' + esc(state.newContract.transport_price) + '" /></label>' +
-              '<label class="fld"><span>' + esc(t('surcharge.fuelProportion')) + '</span><input id="ncFuelPct" type="number" step="0.1" min="0.1" max="100" value="' + esc(state.newContract.fuel_proportion_pct) + '" /></label>' +
-            '</div></details>' +
           '<div class="row"><button class="btn primary" data-a="addContract">' + esc(t('admin.addContract')) + '</button></div></div></section>';
 
         if (state.adminVoidContractId) {
@@ -3645,14 +3633,17 @@ input:disabled, select:disabled, textarea:disabled {
           state.historyModalCid = null;
           state.adjAction = null;
           if (tc) {
+            const lastBB = (tc.adjustments || []).filter(x => !x.is_void && x.calc_rule === 'b_braun_surcharge').slice().sort((a, b) => (b.adjustment_id || 0) - (a.adjustment_id || 0))[0];
+            const initPOld = tc.current_transport_price != null ? String(Number(tc.current_transport_price)) : (lastBB && lastBB.new_transport_price != null ? String(Number(lastBB.new_transport_price)) : (tc.transport_price != null ? String(Number(tc.transport_price)) : ''));
+            const initFuelPct = lastBB && lastBB.fuel_proportion_pct != null ? String(Number(lastBB.fuel_proportion_pct) * 100) : (tc.fuel_proportion_pct != null ? String(Number(tc.fuel_proportion_pct) * 100) : '');
             state.adjTargetId = tc.contract_id;
             state.voidContractId = null;
             state.adjEffectiveDate = '2026-12-01';
             state.adjNewPrice = String(Number(tc.current_price));
             state.adjReason = '';
-            state.adjUseBBraun = !!(tc.transport_price && tc.fuel_proportion_pct);
-            state.adjPOld = tc.current_transport_price != null ? String(Number(tc.current_transport_price)) : (tc.transport_price != null ? String(Number(tc.transport_price)) : '');
-            state.adjFuelPct = tc.fuel_proportion_pct != null ? String(Number(tc.fuel_proportion_pct) * 100) : '';
+            state.adjUseBBraun = !!(initPOld && initFuelPct);
+            state.adjPOld = initPOld;
+            state.adjFuelPct = initFuelPct;
           }
           render();
           return;
@@ -3719,15 +3710,18 @@ input:disabled, select:disabled, textarea:disabled {
         else if (a === 'openAdj') {
           const tc = state.contracts.find(x => x.contract_id === btn.dataset.v);
           if (tc) {
+            const lastBB = (tc.adjustments || []).filter(x => !x.is_void && x.calc_rule === 'b_braun_surcharge').slice().sort((a, b) => (b.adjustment_id || 0) - (a.adjustment_id || 0))[0];
+            const initPOld = tc.current_transport_price != null ? String(Number(tc.current_transport_price)) : (lastBB && lastBB.new_transport_price != null ? String(Number(lastBB.new_transport_price)) : (tc.transport_price != null ? String(Number(tc.transport_price)) : ''));
+            const initFuelPct = lastBB && lastBB.fuel_proportion_pct != null ? String(Number(lastBB.fuel_proportion_pct) * 100) : (tc.fuel_proportion_pct != null ? String(Number(tc.fuel_proportion_pct) * 100) : '');
             state.adjTargetId = tc.contract_id;
             state.voidContractId = null;
             state.adjAction = null;
             state.adjEffectiveDate = '2026-12-01';
             state.adjNewPrice = String(Number(tc.current_price));
             state.adjReason = '';
-            state.adjUseBBraun = !!(tc.transport_price && tc.fuel_proportion_pct);
-            state.adjPOld = tc.current_transport_price != null ? String(Number(tc.current_transport_price)) : (tc.transport_price != null ? String(Number(tc.transport_price)) : '');
-            state.adjFuelPct = tc.fuel_proportion_pct != null ? String(Number(tc.fuel_proportion_pct) * 100) : '';
+            state.adjUseBBraun = !!(initPOld && initFuelPct);
+            state.adjPOld = initPOld;
+            state.adjFuelPct = initFuelPct;
           }
         }
         else if (a === 'cancelAdj') {
