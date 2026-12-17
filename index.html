@@ -812,11 +812,15 @@ input:disabled, select:disabled, textarea:disabled {
 .mail-card.warn { border-left-color: var(--warn); }
 
 .mail-card pre {
-  margin: 0;
+  margin: 4px 0 0;
   white-space: pre-wrap;
-  font-family: var(--font);
-  font-size: 0.84rem;
-  color: var(--muted);
+  font-family: "Consolas", "SFMono-Regular", Menlo, Monaco, monospace;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--fg);
+  background: var(--surface2);
+  padding: 10px 12px;
+  border-radius: 6px;
 }
 
 /* Modal dialog for full Addendum History inspection */
@@ -1508,12 +1512,21 @@ input:disabled, select:disabled, textarea:disabled {
       }
       if (entry.skipped.length) entry.message = 'Guard skipped: ' + entry.skipped.map(s => s.oil_code + '(' + s.reason + ')').join(', ');
       if (entry.changes.length) {
-        const lines = ['日期 Date: ' + d, '來源 Source: ' + PETROLIMEX_SOURCE_URL, '官方更新時間 Official updated: ' + (entry.source_updated_at || '—').replace('T', ' '), ''];
-        entry.changes.forEach(c => {
-          lines.push('- ' + c.oil_name + ' (' + c.oil_code + '): ' + (c.old_price != null ? Math.round(c.old_price).toLocaleString('en-US') : '—') + ' -> ' + Math.round(c.new_price).toLocaleString('en-US') + (c.pct != null ? ' (' + (c.pct > 0 ? '+' : '') + (c.pct * 100).toFixed(1) + '%)' : ''));
+        const lines = [
+          'Price Date       : ' + d,
+          'Official Source  : ' + PETROLIMEX_SOURCE_URL,
+          'Official Updated : ' + (entry.source_updated_at || '—').replace('T', ' '),
+          'Notified Units   : ' + entry.notified_units,
+          '------------------------------------------------------------'
+        ];
+        entry.changes.forEach((c, idx) => {
+          const oldS = c.old_price != null ? Math.round(c.old_price).toLocaleString('en-US') : '—';
+          const diffS = c.diff != null ? ((c.diff > 0 ? '+' : '') + Math.round(c.diff).toLocaleString('en-US')) : '—';
+          const pctS = c.pct != null ? ((c.pct > 0 ? '+' : '') + (c.pct * 100).toFixed(1) + '%') : '—';
+          lines.push((idx + 1) + '. ' + c.oil_name + ' (' + c.oil_code + ')');
+          lines.push('   Price : ' + oldS + ' -> ' + Math.round(c.new_price).toLocaleString('en-US') + ' (' + diffS + ' / ' + pctS + ')');
         });
-        lines.push('', '已通知單位數 Notified units: ' + entry.notified_units);
-        addNotif('autosync', 'info', d, null, maintainerEmails, '【Petrolimex 油價自動更新】' + d + ' 共 ' + entry.changes.length + ' 項油品單價異動', lines.join('\n'));
+        addNotif('autosync', 'info', d, null, maintainerEmails, '[Petrolimex Auto-Sync] ' + d + ': ' + entry.changes.length + ' Fuel Price Change(s)', lines.join('\n'));
       }
     } catch (err) {
       DB = snapshot;
@@ -1522,8 +1535,8 @@ input:disabled, select:disabled, textarea:disabled {
       entry.status = 'failed';
       entry.changes = [];
       entry.message = String((err && err.message) || err).slice(0, 1000);
-      addNotif('autosync', 'warn', d, null, maintainerEmails, '【Petrolimex 油價自動同步失敗】' + d,
-        '時間 Time: ' + runAt.replace('T', ' ') + '\n錯誤 Error: ' + entry.message + '\n系統將於下一個排程時段自動重試；若持續失敗請改由油價維護員手動維護並發布。');
+      addNotif('autosync', 'warn', d, null, maintainerEmails, '[Petrolimex Auto-Sync Failed] ' + d,
+        'Run Time : ' + runAt.replace('T', ' ') + '\nSource   : ' + PETROLIMEX_SOURCE_URL + '\nError    : ' + entry.message + '\n------------------------------------------------------------\nThe system will retry at the next scheduled time. If this issue persists, please publish manually.');
     } finally {
       SAVE_DEFERRED = false;
     }
@@ -2212,7 +2225,6 @@ input:disabled, select:disabled, textarea:disabled {
         const now = nowIsoStr();
         DB.daily_prices[d] = { price_date: d, region: 'Vùng 1', is_published: true, published_by: user.display_name, published_at: now, items: map };
         addAudit('price', '發布牌告價', d, 'Published ' + Object.keys(map).length + ' oil prices.', user.display_name);
-        const loc = (typeof state !== 'undefined' && state.locale) || 'zh-Hant';
         let notifiedCount = 0;
         DB.units.forEach(u => {
           if (!u.recipients || !u.recipients.length) return;
@@ -2226,6 +2238,7 @@ input:disabled, select:disabled, textarea:disabled {
               .filter(c => !c.is_void && c.unit_id === u.unit_id && c.start_date <= d && c.end_date >= d)
               .sort((a, b) => a.oil_code.localeCompare(b.oil_code) || a.contract_id.localeCompare(b.contract_id));
             const blocks = [];
+            let sawHigh = false, sawLow = false;
             activeCons.forEach(c => {
               const cfg = rulesObj[c.oil_code];
               const tp = (cfg && typeof cfg === 'object' ? Number(cfg.threshold_pct) : Number(cfg)) || Number(u.threshold_pct || 0.1);
@@ -2233,27 +2246,73 @@ input:disabled, select:disabled, textarea:disabled {
               if (ev.latestDate !== d) return;
               const shouldFire = rep === 'daily' ? ev.streak >= reqDays : ev.streak === reqDays;
               if (!shouldFire) return;
+              const latestDay = ev.streakDays[ev.streakDays.length - 1];
+              const isHigh = (latestDay && latestDay.pct >= 0) || dir === 'up';
+              if (isHigh) sawHigh = true; else sawLow = true;
+              const tag = isHigh ? '[HIGH ▲]' : '[LOW ▼]';
+              const ruleDir = (isHigh ? '>= +' : '<= -') + (tp * 100).toFixed(1) + '%';
               const oilObj = DB.oils.find(x => x.oil_code === c.oil_code);
               const latestBase = effectiveContractPrice(c, d);
-              const dirTxt = dir === 'up' ? '+' : (dir === 'down' ? '-' : '±');
-              const dayList = ev.streakDays.slice(-reqDays).map(x => x.date + ': ' + Math.round(x.price).toLocaleString('en-US') + ' vs ' + Math.round(x.base).toLocaleString('en-US') + ' (' + (x.pct > 0 ? '+' : '') + (x.pct * 100).toFixed(1) + '%)').join(', ');
-              blocks.push('- ' + (oilObj ? oilObj.oil_name : c.oil_code) + ' | ' + c.vendor_name + ' (' + c.contract_id + ') | Latest Contract Price: ' + latestBase.toLocaleString('en-US') + ' | Rule: ' + dirTxt + (tp * 100).toFixed(1) + '% × ' + reqDays + 'd (Streak: ' + ev.streak + 'd)\n  Days: ' + dayList);
+              blocks.push(tag + ' ' + (oilObj ? oilObj.oil_name : c.oil_code) + ' | Vendor: ' + c.vendor_name + ' (' + c.contract_id + ')');
+              blocks.push('  Contract Price : ' + latestBase.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' VND');
+              blocks.push('  Alert Rule     : ' + ruleDir + ' | Streak: ' + ev.streak + 'd (Required: ' + reqDays + 'd)');
+              blocks.push('  Daily Details  :');
+              ev.streakDays.slice(-reqDays).forEach(x => {
+                blocks.push('    - ' + x.date + ' : Posted ' + Math.round(x.price).toLocaleString('en-US') + ' vs Contract ' + Math.round(x.base).toLocaleString('en-US') + ' (' + (x.pct > 0 ? '+' : '') + (x.pct * 100).toFixed(1) + '%)');
+              });
+              blocks.push('');
             });
             if (!blocks.length) return;
-            const subj = loc === 'en' ? '[Fuel Price Alert] ' + u.unit_name + ' ' + d + ' Exceeded Threshold'
-              : loc === 'vi' ? '[Cảnh báo giá dầu] ' + u.unit_name + ' ' + d + ' Vượt ngưỡng'
-              : '【油價漲幅警示】' + u.unit_name + ' ' + d + ' 有合約達到門檻';
-            const bdy = 'Unit: ' + u.unit_name + '\nDate: ' + d + '\nAlert Rule: Latest Contract Price vs Daily Posted (' + dir.toUpperCase() + ', ' + reqDays + ' consecutive day(s))\n\n' + blocks.join('\n');
-            addNotif('publish', 'bad', d, u.unit_id, u.recipients, subj, bdy);
+            const alertLevel = (sawLow && !sawHigh) ? 'info' : 'bad';
+            const tagTitle = (sawHigh && sawLow) ? 'HIGH & LOW' : (sawLow ? 'TOO LOW' : 'TOO HIGH');
+            const subj = '[Fuel Price Alert - ' + tagTitle + '] ' + u.unit_name + ' (' + d + ')';
+            const dirLabel = dir === 'up' ? 'Upward (>= +%)' : (dir === 'down' ? 'Downward (<= -%)' : 'Both Directions (±%)');
+            const bdy = [
+              'Unit           : ' + u.unit_name,
+              'Price Date     : ' + d,
+              'Rule Basis     : Latest Contract Price vs Daily Posted Price',
+              'Direction      : ' + dirLabel,
+              'Trigger Days   : ' + reqDays + ' consecutive day(s)',
+              '------------------------------------------------------------',
+              ...blocks,
+              '------------------------------------------------------------',
+              'Please sign in to the Fuel Price System to review details.'
+            ].join('\n');
+            addNotif('publish', alertLevel, d, u.unit_id, u.recipients, subj, bdy);
             notifiedCount++;
           } else {
-            const subj = loc === 'en' ? '[Fuel Price Published] ' + u.unit_name + ' ' + d
-              : loc === 'vi' ? '[Công bố giá dầu] ' + u.unit_name + ' ' + d
-              : '【油價發布通知】' + u.unit_name + ' ' + d;
-            const bdy = loc === 'en' ? 'Posted fuel prices for ' + d + ' have been published. Please review the latest comparison.'
-              : loc === 'vi' ? 'Giá niêm yết ngày ' + d + ' đã được công bố. Vui lòng đăng nhập xem kết quả so sánh.'
-              : '已發布 ' + d + ' 最新油品牌告價，請登入查看比對結果。';
-            addNotif('publish', 'info', d, u.unit_id, u.recipients, subj, bdy);
+            const activeCons = DB.contracts.filter(c => !c.is_void && c.unit_id === u.unit_id && c.start_date <= d && c.end_date >= d);
+            const thr = Number(u.threshold_pct || 0.1);
+            let highCnt = 0, lowCnt = 0;
+            const rowLines = [];
+            activeCons.forEach((c, idx) => {
+              const pVal = map[c.oil_code] != null ? Number(map[c.oil_code]) : null;
+              const baseVal = effectiveContractPrice(c, d);
+              const pctVal = (pVal != null && baseVal > 0) ? (pVal - baseVal) / baseVal : null;
+              let stTxt = 'OK';
+              if (pVal == null) stTxt = 'NO POSTED PRICE';
+              else if (pctVal != null && Math.abs(pctVal) > thr) {
+                if (pctVal >= 0) { highCnt++; stTxt = 'OVER THRESHOLD - TOO HIGH ▲'; }
+                else { lowCnt++; stTxt = 'OVER THRESHOLD - TOO LOW ▼'; }
+              }
+              const oilObj = DB.oils.find(x => x.oil_code === c.oil_code);
+              rowLines.push((idx + 1) + '. ' + (oilObj ? oilObj.oil_name : c.oil_code) + ' | Vendor: ' + (c.vendor_name || '-'));
+              rowLines.push('   Posted: ' + (pVal != null ? pVal.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '—') + ' | Contract: ' + baseVal.toLocaleString('en-US', { minimumFractionDigits: 2 }) + ' | Change: ' + (pctVal != null ? ((pctVal > 0 ? '+' : '') + (pctVal * 100).toFixed(1) + '%') : '—') + ' | [' + stTxt + ']');
+            });
+            const hasOver = (highCnt + lowCnt) > 0;
+            const alertLevel = hasOver ? (highCnt > 0 ? 'bad' : 'info') : 'info';
+            const tagTitle = (highCnt && lowCnt) ? 'HIGH & LOW' : (lowCnt ? 'TOO LOW' : 'TOO HIGH');
+            const subj = hasOver ? ('[Fuel Price Alert - ' + tagTitle + '] ' + u.unit_name + ' (' + d + ')') : ('[Fuel Price Published] ' + u.unit_name + ' (' + d + ')');
+            const bdy = [
+              'Unit            : ' + u.unit_name,
+              'Price Date      : ' + d,
+              'Alert Threshold : ±' + (thr * 100).toFixed(1) + '%',
+              '------------------------------------------------------------',
+              ...(rowLines.length ? rowLines : ['No active contracts for this date.']),
+              '------------------------------------------------------------',
+              'Please sign in to the Fuel Price System to view full charts.'
+            ].join('\n');
+            addNotif('publish', alertLevel, d, u.unit_id, u.recipients, subj, bdy);
             notifiedCount++;
           }
         });
@@ -2267,11 +2326,13 @@ input:disabled, select:disabled, textarea:disabled {
         if (!reason) throw new Error('Correction reason is required.');
         const changed = [];
         const diffs = [];
+        const changedMap = {};
         (body.items || []).forEach(it => {
           const oldP = hdr.items[it.oil_code];
           const newP = Number(it.posted_price);
           if (oldP !== newP) {
             changed.push(it.oil_code);
+            changedMap[it.oil_code] = { oldP, newP };
             diffs.push(it.oil_code + ': ' + (oldP != null ? oldP : 'NULL') + ' -> ' + newP);
             hdr.items[it.oil_code] = newP;
           }
@@ -2279,15 +2340,45 @@ input:disabled, select:disabled, textarea:disabled {
         if (!changed.length) throw new Error('No posted prices were changed.');
         addAudit('price', '修改已發布價格', d, diffs.join('; '), user.display_name, reason);
         const impacted = DB.units.filter(u => (u.bound_oil_codes || []).some(oc => changed.includes(oc)));
-        const loc = (typeof state !== 'undefined' && state.locale) || 'zh-Hant';
         impacted.forEach(u => {
-          const subj = loc === 'en' ? '[Fuel Price Correction] ' + u.unit_name + ' ' + d
-            : loc === 'vi' ? '[Điều chỉnh giá dầu] ' + u.unit_name + ' ' + d
-            : '【油價更正】' + u.unit_name + ' ' + d;
-          const bdy = loc === 'en' ? 'Reason: ' + reason + '\nChanges: ' + diffs.join('; ')
-            : loc === 'vi' ? 'Lý do: ' + reason + '\nThay đổi: ' + diffs.join('; ')
-            : '原因：' + reason + '\n異動：' + diffs.join('; ');
-          addNotif('correction', 'warn', d, u.unit_id, u.recipients, subj, bdy);
+          const thr = Number(u.threshold_pct || 0.1);
+          const subj = '[Fuel Price Correction] ' + u.unit_name + ' (' + d + ')';
+          const cons = DB.contracts.filter(c => !c.is_void && c.unit_id === u.unit_id && c.start_date <= d && c.end_date >= d && changed.includes(c.oil_code));
+          const lines = [
+            'Unit        : ' + u.unit_name,
+            'Price Date  : ' + d,
+            'Updated By  : ' + user.display_name,
+            'Reason      : ' + reason,
+            '------------------------------------------------------------'
+          ];
+          let hasOver = false;
+          cons.forEach((c, idx) => {
+            const pair = changedMap[c.oil_code];
+            const oilObj = DB.oils.find(x => x.oil_code === c.oil_code);
+            const baseVal = effectiveContractPrice(c, d);
+            const pctVal = baseVal > 0 ? (pair.newP - baseVal) / baseVal : null;
+            let stTxt = 'OK';
+            if (pctVal != null && Math.abs(pctVal) > thr) {
+              hasOver = true;
+              stTxt = pctVal >= 0 ? 'OVER THRESHOLD - TOO HIGH ▲' : 'OVER THRESHOLD - TOO LOW ▼';
+            }
+            const diffStr = (pair.oldP != null && pair.oldP > 0)
+              ? (' (' + (pair.newP - pair.oldP > 0 ? '+' : '') + Math.round(pair.newP - pair.oldP).toLocaleString('en-US') + ' / ' + (pair.newP - pair.oldP > 0 ? '+' : '') + (((pair.newP - pair.oldP) / pair.oldP) * 100).toFixed(1) + '%)')
+              : '';
+            lines.push((idx + 1) + '. ' + (oilObj ? oilObj.oil_name : c.oil_code) + ' | Vendor: ' + (c.vendor_name || '-'));
+            lines.push('   Posted Price : ' + (pair.oldP != null ? pair.oldP.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '—') + ' -> ' + pair.newP.toLocaleString('en-US', { minimumFractionDigits: 2 }) + diffStr);
+            lines.push('   vs Contract  : ' + baseVal.toLocaleString('en-US', { minimumFractionDigits: 2 }) + ' | Change: ' + (pctVal != null ? ((pctVal > 0 ? '+' : '') + (pctVal * 100).toFixed(1) + '%') : '—') + ' | [' + stTxt + ']');
+          });
+          if (!cons.length) {
+            changed.forEach((oc, idx) => {
+              if (!(u.bound_oil_codes || []).includes(oc)) return;
+              const pair = changedMap[oc];
+              const oilObj = DB.oils.find(x => x.oil_code === oc);
+              lines.push((idx + 1) + '. ' + (oilObj ? oilObj.oil_name : oc) + ' : ' + (pair.oldP != null ? pair.oldP.toLocaleString('en-US') : '—') + ' -> ' + pair.newP.toLocaleString('en-US'));
+            });
+          }
+          lines.push('------------------------------------------------------------', 'Only fuel items bound to your unit are listed above.');
+          addNotif('correction', hasOver ? 'bad' : 'warn', d, u.unit_id, u.recipients, subj, lines.join('\n'));
         });
         await saveDB(DB, user.display_name, 'correct_price:' + d);
         return { price_date: d, changed_oils: changed, notified_units: impacted.map(u => u.unit_id), reason };
@@ -2773,13 +2864,14 @@ input:disabled, select:disabled, textarea:disabled {
       const d = qp.get('price_date') || todayDateStr();
       if (DB.daily_prices[d] && DB.daily_prices[d].is_published) return null;
       if (DB.notifications.some(n => n.notify_kind === 'reminder' && n.price_date === d)) return null;
-      const loc = (typeof state !== 'undefined' && state.locale) || 'zh-Hant';
-      const subj = loc === 'en' ? '[Fuel Price Reminder] Posted prices for ' + d + ' are not yet published'
-        : loc === 'vi' ? '[Nhắc công bố giá dầu] Giá niêm yết ngày ' + d + ' chưa được công bố'
-        : '【油價未發布提醒】' + d + ' 尚未發布當日牌告價';
-      const bdy = loc === 'en' ? 'Scheduled check found posted fuel prices for ' + d + ' are still unpublished. Please sign in and publish promptly.'
-        : loc === 'vi' ? 'Hệ thống kiểm tra phát hiện giá niêm yết ngày ' + d + ' chưa công bố. Vui lòng cập nhật và công bố sớm.'
-        : '系統排程檢查發現 ' + d + ' 尚未發布牌告價，請儘速維護並發布。';
+      const subj = '[Fuel Price Reminder] Posted prices for ' + d + ' are not yet published';
+      const bdy = [
+        'Price Date : ' + d,
+        'Status     : Unpublished',
+        '------------------------------------------------------------',
+        'The scheduled daily check found that today\'s posted fuel prices have not been published yet.',
+        'Please sign in to the Fuel Price System and complete publishing promptly.'
+      ].join('\n');
       const log = addNotif('reminder', 'warn', d, null, ['maintainer@example.com'], subj, bdy);
       await saveDB(DB, user.display_name, 'reminder:' + d);
       return log;
@@ -3297,57 +3389,7 @@ input:disabled, select:disabled, textarea:disabled {
     }
 
     function trNotification(n) {
-      const unitLabel = n.unit_id
-        ? n.unit_id.replace(/^([a-z0-9]+)-/i, (_, s) => s.toUpperCase() + ' ').toUpperCase()
-        : '';
-      let subject = n.subject;
-      if (n.notify_kind === 'reminder') {
-        subject = t('notify.mailSubjReminder', { date: n.price_date });
-      } else if (n.notify_kind === 'publish') {
-        subject = t(n.alert_level === 'bad' ? 'notify.mailSubjAlert' : 'notify.mailSubjPublish', {
-          unit: unitLabel,
-          date: n.price_date
-        });
-      } else if (n.notify_kind === 'correction') {
-        subject = t('notify.mailSubjCorrection', { unit: unitLabel, date: n.price_date });
-      } else if (n.notify_kind === 'autosync') {
-        const cntM = (n.subject || '').match(/(\d+)\s*(?:項|fuel|mặt)/i);
-        subject = n.alert_level === 'warn'
-          ? t('notify.mailSubjAutosyncFail', { date: n.price_date })
-          : t('notify.mailSubjAutosync', { date: n.price_date, count: cntM ? cntM[1] : '?' });
-      }
-
-      let body = n.body_text || '';
-      if (n.notify_kind === 'reminder') {
-        const errMatch = body.match(/\[Delivery Error\](.*)/);
-        body = t('notify.mailReminderBody', { date: n.price_date });
-        if (errMatch) body += '\n[' + t('notify.mailDeliveryError') + ']' + errMatch[1];
-      } else if (/^(已發布|Posted fuel prices for|Giá niêm yết ngày)\s+\d{4}-\d{2}-\d{2}/.test(body.trim())) {
-        body = t('notify.mailPublishShort', { date: n.price_date });
-      } else {
-        body = body.split('\n').map(line => {
-          let out = line
-            .replace(/^Unit:\s*/, t('fields.unit') + ': ')
-            .replace(/^Date:\s*/, t('fields.date') + ': ')
-            .replace(/^Threshold:\s*/, t('fields.threshold') + ': ')
-            .replace(/^Modified By:\s*/, t('fields.actor') + ': ')
-            .replace(/^(Reason|原因|Lý do)[:：]\s*/, t('notify.mailReason') + ': ')
-            .replace(/^(Changes|異動|Thay đổi)[:：]\s*/, t('notify.mailChanges') + ': ')
-            .replace(/\[Delivery Error\]/g, '[' + t('notify.mailDeliveryError') + ']')
-            .replace(/\|\s*Posted:\s*/g, '| ' + t('fields.postedPrice') + ': ')
-            .replace(/\|\s*Base:\s*/g, '| ' + t('fields.basePrice') + ': ')
-            .replace(/\|\s*Change:\s*/g, '| ' + t('fields.changePct') + ': ');
-          Object.entries(OIL_NAME_TO_CODE).forEach(([rawName, code]) => {
-            if (out.includes(rawName)) out = out.split(rawName).join(trOilName(code, rawName));
-          });
-          out = out.replace(/\[([^\]]+)\]/g, (m, inner) => {
-            const sk = STATUS_TEXT_TO_KEY[inner];
-            return sk ? '[' + t(sk) + ']' : m;
-          });
-          return out;
-        }).join('\n');
-      }
-      return { subject, body };
+      return { subject: n.subject || '', body: n.body_text || '' };
     }
 
     function fmtNum(v) {

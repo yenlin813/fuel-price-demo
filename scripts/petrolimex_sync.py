@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import base64
 import copy
+import html
 import json
 import os
 import smtplib
@@ -179,7 +180,65 @@ def eval_contract_streak(db: dict, contract: dict, thr: float, direction: str, a
     return {"streak": streak, "streak_days": streak_days, "latest_date": pub_dates[-1]}
 
 
-def send_smtp_email(to: list[str], subject: str, body: str) -> str:
+def render_email_html(subject: str, alert_level: str, body: str) -> str:
+    hdr_colors = {
+        "info": ("#dcecf6", "#0b5d8f"),
+        "warn": ("#fbecc8", "#8a5a00"),
+        "bad": ("#fbe0dd", "#b3261e"),
+    }
+    bg_h, fg_h = hdr_colors.get(alert_level, hdr_colors["info"])
+    rows_html: list[str] = []
+    in_meta = False
+    for idx, line in enumerate(body.splitlines()):
+        trimmed = line.strip()
+        if trimmed.startswith("===") or trimmed.startswith("---"):
+            if in_meta:
+                rows_html.append("</table>")
+                in_meta = False
+            elif trimmed.startswith("---"):
+                rows_html.append('<hr style="border:none;border-top:1px solid #e2e8f0;margin:12px 0;">')
+            continue
+        if (
+            ":" in line
+            and not line.startswith((" ", "-", "["))
+            and not (len(trimmed) > 2 and trimmed[0].isdigit() and ". " in trimmed[:5])
+            and idx < 10
+        ):
+            k, v = line.split(":", 1)
+            if not in_meta:
+                rows_html.append('<table style="width:100%;border-collapse:collapse;margin-bottom:14px;background:#f7f9fb;border:1px solid #e2e8f0;">')
+                in_meta = True
+            rows_html.append(
+                f'<tr><td style="padding:6px 12px;border-bottom:1px solid #e8edf2;width:150px;color:#5c6b7a;font-weight:600;white-space:nowrap;">{html.escape(k.strip())}</td>'
+                f'<td style="padding:6px 12px;border-bottom:1px solid #e8edf2;">{html.escape(v.strip())}</td></tr>'
+            )
+            continue
+        if in_meta:
+            rows_html.append("</table>")
+            in_meta = False
+        if trimmed.startswith("[HIGH"):
+            rows_html.append(f'<div style="margin:12px 0 6px;padding:6px 10px;background:#fdf2f1;border-left:3px solid #b3261e;font-weight:700;color:#8f1d17;">{html.escape(trimmed)}</div>')
+        elif trimmed.startswith("[LOW"):
+            rows_html.append(f'<div style="margin:12px 0 6px;padding:6px 10px;background:#eff6ff;border-left:3px solid #1d4ed8;font-weight:700;color:#1e40af;">{html.escape(trimmed)}</div>')
+        elif trimmed and trimmed[0].isdigit() and ". " in trimmed[:5]:
+            rows_html.append(f'<div style="margin:12px 0 6px;padding:6px 10px;background:#f3f6fa;border-left:3px solid #0b5d8f;font-weight:700;">{html.escape(trimmed)}</div>')
+        elif trimmed:
+            rows_html.append(f'<div style="margin:2px 0;white-space:pre-wrap;font-family:Consolas,Menlo,Monaco,monospace;font-size:12.5px;">{html.escape(line)}</div>')
+        else:
+            rows_html.append('<div style="height:6px;"></div>')
+    if in_meta:
+        rows_html.append("</table>")
+    return (
+        '<!doctype html><html><body style="font-family:Inter,Segoe UI,Arial,sans-serif;color:#16222e;background:#f3f5f7;margin:0;padding:24px 12px;">'
+        '<div style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #d5dce3;border-radius:10px;overflow:hidden;">'
+        f'<div style="padding:16px 22px;font-weight:700;font-size:16px;background:{bg_h};color:{fg_h};">{html.escape(subject)}</div>'
+        f'<div style="padding:18px 22px;font-size:13.5px;line-height:1.65;">{"".join(rows_html)}</div>'
+        '<div style="padding:12px 22px;font-size:12px;color:#5c6b7a;background:#fafbfc;border-top:1px solid #eaeef2;">Ching Luh · Fuel Price &amp; Contract Comparison System (Automated Email Notification)</div>'
+        '</div></body></html>'
+    )
+
+
+def send_smtp_email(to: list[str], subject: str, body: str, alert_level: str = "info") -> str:
     host = os.getenv("SMTP_HOST", "").strip()
     if not host:
         return "SENT"
@@ -193,6 +252,7 @@ def send_smtp_email(to: list[str], subject: str, body: str) -> str:
     msg["From"] = sender
     msg["To"] = ", ".join(to)
     msg.set_content(body)
+    msg.add_alternative(render_email_html(subject, alert_level, body), subtype="html")
 
     try:
         if port == 465:
@@ -240,7 +300,7 @@ def add_notif(db: dict, kind: str, level: str, price_date: str, unit_id: str | N
     db.setdefault("seq", {}).setdefault("notify", 1)
     nid = db["seq"]["notify"]
     db["seq"]["notify"] = nid + 1
-    status = send_smtp_email(recipients, subject, body) if recipients else "SENT"
+    status = send_smtp_email(recipients, subject, body, level) if recipients else "SENT"
     db.setdefault("notifications", []).insert(
         0,
         {
@@ -368,6 +428,8 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
                         key=lambda c: (c["oil_code"], c["contract_id"]),
                     )
                     blocks = []
+                    saw_high = False
+                    saw_low = False
                     for c in active_cons:
                         raw_cfg = rules.get(c["oil_code"])
                         tp = float(raw_cfg.get("threshold_pct") if isinstance(raw_cfg, dict) else (raw_cfg or u.get("threshold_pct") or 0.1))
@@ -377,58 +439,143 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
                         should_fire = ev["streak"] >= req_days if rep == "daily" else ev["streak"] == req_days
                         if not should_fire:
                             continue
+                        last_day = ev["streak_days"][-1] if ev["streak_days"] else None
+                        is_high = (last_day is not None and last_day["pct"] >= 0) or direction == "up"
+                        if is_high:
+                            saw_high = True
+                            tag = "[HIGH ▲]"
+                            rule_dir = f">= +{tp * 100:.1f}%"
+                        else:
+                            saw_low = True
+                            tag = "[LOW ▼]"
+                            rule_dir = f"<= -{tp * 100:.1f}%"
                         oil_name = oils_by_code.get(c["oil_code"], {}).get("oil_name", c["oil_code"])
                         latest_base = effective_contract_price(c, d)
-                        dir_txt = "+" if direction == "up" else ("-" if direction == "down" else "±")
-                        day_list = ", ".join(
-                            f"{x['date']}: {x['price']:,.0f} vs {x['base']:,.0f} ({x['pct'] * 100:+.1f}%)"
-                            for x in ev["streak_days"][-req_days:]
-                        )
-                        blocks.append(
-                            f"- {oil_name} | {c['vendor_name']} ({c['contract_id']}) | Latest Contract Price: {latest_base:,.0f} | "
-                            f"Rule: {dir_txt}{tp * 100:.1f}% × {req_days}d (Streak: {ev['streak']}d)\n  Days: {day_list}"
-                        )
+                        blocks.append(f"{tag} {oil_name} | Vendor: {c['vendor_name']} ({c['contract_id']})")
+                        blocks.append(f"  Contract Price : {latest_base:,.2f} VND")
+                        blocks.append(f"  Alert Rule     : {rule_dir} | Streak: {ev['streak']}d (Required: {req_days}d)")
+                        blocks.append("  Daily Details  :")
+                        for x in ev["streak_days"][-req_days:]:
+                            blocks.append(f"    - {x['date']} : Posted {x['price']:,.0f} vs Contract {x['base']:,.0f} ({x['pct'] * 100:+.1f}%)")
+                        blocks.append("")
                     if not blocks:
                         continue
-                    subj = f"【油價漲幅警示】{u['unit_name']} {d} 有合約達到門檻"
-                    body = (
-                        f"Unit: {u['unit_name']}\nDate: {d}\n"
-                        f"Alert Rule: Latest Contract Price vs Daily Posted ({direction.upper()}, {req_days} consecutive day(s))\n\n"
-                        + "\n".join(blocks)
+                    alert_level = "info" if (saw_low and not saw_high) else "bad"
+                    tag_title = "HIGH & LOW" if (saw_high and saw_low) else ("TOO LOW" if saw_low else "TOO HIGH")
+                    dir_label = "Upward (>= +%)" if direction == "up" else ("Downward (<= -%)" if direction == "down" else "Both Directions (±%)")
+                    subj = f"[Fuel Price Alert - {tag_title}] {u['unit_name']} ({d})"
+                    body = "\n".join(
+                        [
+                            f"Unit           : {u['unit_name']}",
+                            f"Price Date     : {d}",
+                            "Rule Basis     : Latest Contract Price vs Daily Posted Price",
+                            f"Direction      : {dir_label}",
+                            f"Trigger Days   : {req_days} consecutive day(s)",
+                            "------------------------------------------------------------",
+                            *blocks,
+                            "------------------------------------------------------------",
+                            "Please sign in to the Fuel Price System to review details.",
+                        ]
                     )
-                    add_notif(db, "publish", "bad", d, u["unit_id"], recs, subj, body, run_at)
+                    add_notif(db, "publish", alert_level, d, u["unit_id"], recs, subj, body, run_at)
                     notified_count += 1
                 else:
-                    subj = f"【油價發布通知】{u['unit_name']} {d}"
-                    body = f"已發布 {d} 最新油品牌告價，請登入查看比對結果。"
-                    add_notif(db, "publish", "info", d, u["unit_id"], recs, subj, body, run_at)
+                    active_cons = sorted(
+                        (
+                            c
+                            for c in db.get("contracts", [])
+                            if not c.get("is_void") and c["unit_id"] == u["unit_id"] and c["start_date"] <= d <= c["end_date"]
+                        ),
+                        key=lambda c: (c["oil_code"], c["contract_id"]),
+                    )
+                    thr = float(u.get("threshold_pct") or 0.1)
+                    high_cnt = low_cnt = 0
+                    row_lines: list[str] = []
+                    for idx, c in enumerate(active_cons, start=1):
+                        p_val = float(new_map[c["oil_code"]]) if c["oil_code"] in new_map else None
+                        base_val = effective_contract_price(c, d)
+                        pct_val = (p_val - base_val) / base_val if (p_val is not None and base_val > 0) else None
+                        st_txt = "OK"
+                        if p_val is None:
+                            st_txt = "NO POSTED PRICE"
+                        elif pct_val is not None and abs(pct_val) > thr:
+                            if pct_val >= 0:
+                                high_cnt += 1
+                                st_txt = "OVER THRESHOLD - TOO HIGH ▲"
+                            else:
+                                low_cnt += 1
+                                st_txt = "OVER THRESHOLD - TOO LOW ▼"
+                        oil_name = oils_by_code.get(c["oil_code"], {}).get("oil_name", c["oil_code"])
+                        row_lines.append(f"{idx}. {oil_name} | Vendor: {c['vendor_name']}")
+                        p_txt = f"{p_val:,.2f}" if p_val is not None else "—"
+                        pct_txt = f"{pct_val * 100:+.1f}%" if pct_val is not None else "—"
+                        row_lines.append(f"   Posted: {p_txt} | Contract: {base_val:,.2f} | Change: {pct_txt} | [{st_txt}]")
+                    has_over = (high_cnt + low_cnt) > 0
+                    alert_level = ("bad" if high_cnt > 0 else "info") if has_over else "info"
+                    tag_title = "HIGH & LOW" if (high_cnt and low_cnt) else ("TOO LOW" if low_cnt else "TOO HIGH")
+                    subj = f"[Fuel Price Alert - {tag_title}] {u['unit_name']} ({d})" if has_over else f"[Fuel Price Published] {u['unit_name']} ({d})"
+                    body = "\n".join(
+                        [
+                            f"Unit            : {u['unit_name']}",
+                            f"Price Date      : {d}",
+                            f"Alert Threshold : ±{thr * 100:.1f}%",
+                            "------------------------------------------------------------",
+                            *(row_lines or ["No active contracts for this date."]),
+                            "------------------------------------------------------------",
+                            "Please sign in to the Fuel Price System to view full charts.",
+                        ]
+                    )
+                    add_notif(db, "publish", alert_level, d, u["unit_id"], recs, subj, body, run_at)
                     notified_count += 1
             entry["status"] = "published"
             entry["notified_units"] = notified_count
 
         elif entry["changes"]:
-            changed_codes = {c["oil_code"] for c in entry["changes"]}
-            diffs = []
+            changed_map = {c["oil_code"]: c for c in entry["changes"]}
+            diffs = [
+                f"{c['oil_code']}: {f'{c['old_price']:,.2f}' if c['old_price'] is not None else 'NULL'} -> {c['new_price']:,.2f}"
+                for c in entry["changes"]
+            ]
             for c in entry["changes"]:
-                oc = c["oil_code"]
-                old_s = f"{c['old_price']:,.2f}" if c["old_price"] is not None else "NULL"
-                diffs.append(f"{oc}: {old_s} -> {c['new_price']:,.2f}")
-                hdr.setdefault("items", {})[oc] = c["new_price"]
-            reason = f"Petrolimex 官方牌告價自動同步更新 (Auto-sync {run_at[:16].replace('T', ' ')})"
+                hdr.setdefault("items", {})[c["oil_code"]] = c["new_price"]
+            reason = f"Petrolimex official Zone 1 auto-sync update ({run_at[:16].replace('T', ' ')})"
             add_audit(db, "price", "修改已發布價格", d, "; ".join(diffs), SYSTEM_ACTOR, reason, run_at)
-            impacted = [u for u in db.get("units", []) if any(oc in changed_codes for oc in (u.get("bound_oil_codes") or []))]
+            impacted = [u for u in db.get("units", []) if any(oc in changed_map for oc in (u.get("bound_oil_codes") or []))]
             for u in impacted:
                 recs = u.get("recipients") or []
                 if not recs:
                     continue
-                unit_diffs = [
-                    f"{c['oil_name']}: {c['old_price'] if c['old_price'] is not None else 'NULL'} -> {c['new_price']}"
-                    for c in entry["changes"]
-                    if c["oil_code"] in (u.get("bound_oil_codes") or [])
+                thr = float(u.get("threshold_pct") or 0.1)
+                cons = [
+                    c
+                    for c in db.get("contracts", [])
+                    if not c.get("is_void") and c["unit_id"] == u["unit_id"] and c["start_date"] <= d <= c["end_date"] and c["oil_code"] in changed_map
                 ]
-                subj = f"【油價更正】{u['unit_name']} {d}"
-                body = f"原因：{reason}\n異動：{'; '.join(unit_diffs)}"
-                add_notif(db, "correction", "warn", d, u["unit_id"], recs, subj, body, run_at)
+                lines = [
+                    f"Unit        : {u['unit_name']}",
+                    f"Price Date  : {d}",
+                    f"Updated By  : {SYSTEM_ACTOR}",
+                    f"Reason      : {reason}",
+                    "------------------------------------------------------------",
+                ]
+                has_over = False
+                for idx, con in enumerate(cons, start=1):
+                    chg = changed_map[con["oil_code"]]
+                    base_val = effective_contract_price(con, d)
+                    pct_val = (chg["new_price"] - base_val) / base_val if base_val > 0 else None
+                    st_txt = "OK"
+                    if pct_val is not None and abs(pct_val) > thr:
+                        has_over = True
+                        st_txt = "OVER THRESHOLD - TOO HIGH ▲" if pct_val >= 0 else "OVER THRESHOLD - TOO LOW ▼"
+                    old_s = f"{chg['old_price']:,.2f}" if chg["old_price"] is not None else "—"
+                    diff_s = f" ({chg['diff']:+,.0f} / {chg['pct'] * 100:+.1f}%)" if chg.get("pct") is not None else ""
+                    pct_s = f"{pct_val * 100:+.1f}%" if pct_val is not None else "—"
+                    lines.append(f"{idx}. {chg['oil_name']} | Vendor: {con['vendor_name']}")
+                    lines.append(f"   Posted Price : {old_s} -> {chg['new_price']:,.2f}{diff_s}")
+                    lines.append(f"   vs Contract  : {base_val:,.2f} | Change: {pct_s} | [{st_txt}]")
+                lines.extend(["------------------------------------------------------------", "Only fuel items bound to your unit are listed above."])
+                subj = f"[Fuel Price Correction] {u['unit_name']} ({d})"
+                add_notif(db, "correction", "bad" if has_over else "warn", d, u["unit_id"], recs, subj, "\n".join(lines), run_at)
             entry["status"] = "changed"
             entry["notified_units"] = len([u for u in impacted if u.get("recipients")])
 
@@ -437,16 +584,18 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
 
         if entry["changes"] and maintainer_emails:
             lines = [
-                f"日期 Date: {d}",
-                f"來源 Source: {PETROLIMEX_SOURCE_URL}",
-                f"官方更新時間 Official updated: {(entry['source_updated_at'] or '—').replace('T', ' ')}",
-                "",
+                f"Price Date       : {d}",
+                f"Official Source  : {PETROLIMEX_SOURCE_URL}",
+                f"Official Updated : {(entry['source_updated_at'] or '—').replace('T', ' ')}",
+                f"Notified Units   : {entry['notified_units']}",
+                "------------------------------------------------------------",
             ]
-            for c in entry["changes"]:
+            for idx, c in enumerate(entry["changes"], start=1):
                 old_s = f"{c['old_price']:,.0f}" if c["old_price"] is not None else "—"
-                pct_s = f" ({c['pct'] * 100:+.1f}%)" if c["pct"] is not None else ""
-                lines.append(f"- {c['oil_name']} ({c['oil_code']}): {old_s} -> {c['new_price']:,.0f}{pct_s}")
-            lines.extend(["", f"已通知單位數 Notified units: {entry['notified_units']}"])
+                diff_s = f"{c['diff']:+,.0f}" if c.get("diff") is not None else "—"
+                pct_s = f"{c['pct'] * 100:+.1f}%" if c.get("pct") is not None else "—"
+                lines.append(f"{idx}. {c['oil_name']} ({c['oil_code']})")
+                lines.append(f"   Price : {old_s} -> {c['new_price']:,.0f} ({diff_s} / {pct_s})")
             add_notif(
                 db,
                 "autosync",
@@ -454,7 +603,7 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
                 d,
                 None,
                 maintainer_emails,
-                f"【Petrolimex 油價自動更新】{d} 共 {len(entry['changes'])} 項油品單價異動",
+                f"[Petrolimex Auto-Sync] {d}: {len(entry['changes'])} Fuel Price Change(s)",
                 "\n".join(lines),
                 run_at,
             )
@@ -470,8 +619,16 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
                 d,
                 None,
                 maintainer_emails,
-                f"【Petrolimex 油價自動同步失敗】{d}",
-                f"時間 Time: {run_at.replace('T', ' ')}\n錯誤 Error: {entry['message']}\n系統將於下一個排程時段自動重試；若持續失敗請改由油價維護員手動維護並發布。",
+                f"[Petrolimex Auto-Sync Failed] {d}",
+                "\n".join(
+                    [
+                        f"Run Time : {run_at.replace('T', ' ')}",
+                        f"Source   : {PETROLIMEX_SOURCE_URL}",
+                        f"Error    : {entry['message']}",
+                        "------------------------------------------------------------",
+                        "The system will retry at the next scheduled time. If this issue persists, please publish manually.",
+                    ]
+                ),
                 run_at,
             )
 
