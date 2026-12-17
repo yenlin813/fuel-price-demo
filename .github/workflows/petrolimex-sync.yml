@@ -1,0 +1,37 @@
+name: Petrolimex Official Price Auto-Sync
+
+on:
+  schedule:
+    # Daily schedule in Vietnam Time (Asia/Ho_Chi_Minh, UTC+7):
+    # 08:00, 12:00, 15:30, 18:30 ICT
+    - cron: '0 1 * * *'
+    - cron: '0 5 * * *'
+    - cron: '30 8 * * *'
+    - cron: '30 11 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: petrolimex-auto-sync
+  cancel-in-progress: false
+
+jobs:
+  sync-petrolimex:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Sync Petrolimex official prices & update Supabase
+        env:
+          SYNC_TRIGGER: ${{ github.event_name == 'workflow_dispatch' && 'manual' || 'schedule' }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+        run: python scripts/petrolimex_sync.py
