@@ -4153,20 +4153,17 @@ input:disabled, select:disabled, textarea:disabled {
         '<div class="tablewrap"><table class="tbl"><thead><tr>' +
           '<th>' + esc(tEn('priceSync.colRunAt')) + '</th>' +
           '<th>' + esc(tEn('priceSync.colTrigger')) + '</th>' +
-          '<th>' + esc(tEn('priceSync.colPriceDate')) + '</th>' +
           '<th>' + esc(tEn('priceSync.colResult')) + '</th>' +
           '<th>' + esc(tEn('priceSync.colOfficialUpdated')) + '</th>' +
           '<th>' + esc(tEn('priceSync.colChanges')) + '</th>' +
-          '<th>' + esc(tEn('priceSync.colVerify')) + '</th>' +
           '<th>Raw Data</th>' +
           '<th class="num">' + esc(tEn('priceSync.colNotified')) + '</th>' +
         '</tr></thead><tbody>';
 
       if (!filteredRuns.length) {
-        html += '<tr><td colspan="9" class="muted">' + esc(tEn('app.noData')) + '</td></tr>';
+        html += '<tr><td colspan="7" class="muted">' + esc(tEn('app.noData')) + '</td></tr>';
       } else {
         filteredRuns.forEach(l => {
-          const verifyOk = l.status !== 'failed' && l.mapped_count > 0 && l.matched_count === l.mapped_count;
           const trigTxt = l.trigger === 'schedule' ? tEn('priceSync.trigger_schedule') : tEn('priceSync.trigger_manual', { name: trActorEn(l.triggered_by) });
           const shownChanges = state.syncFuel === 'all' ? (l.changes || []) : (l.changes || []).filter(c => c.oil_code === state.syncFuel);
           let changesHtml = '';
@@ -4179,19 +4176,14 @@ input:disabled, select:disabled, textarea:disabled {
           } else {
             changesHtml += '<span class="muted small">' + esc(l.message || tEn('priceSync.noChanges')) + '</span>';
           }
-          const verifyCell = l.status === 'failed'
-            ? '<span class="pill bad">' + esc(tEn('priceSync.status_failed')) + '</span>'
-            : '<span class="pill ' + (verifyOk ? 'good' : 'warn') + '">' + esc(tEn(verifyOk ? 'priceSync.verifyOk' : 'priceSync.verifyBad', { m: l.matched_count, n: l.mapped_count })) + '</span>';
           const rawBtnCell = (l.official && l.official.length)
             ? '<button type="button" class="btn small btn-history" data-a="openRawSyncModal" data-v="' + esc(l.sync_id) + '">Raw Data (' + l.official.length + ')</button>'
             : '<span class="muted">—</span>';
           html += '<tr><td class="nw">' + esc((l.run_at || '').replace('T', ' ').slice(0, 19)) + '</td>' +
             '<td class="nw">' + esc(trigTxt) + '</td>' +
-            '<td class="nw">' + esc(l.price_date) + '</td>' +
             '<td class="nw"><span class="pill ' + statusPillCls(l.status) + '">' + esc(tEn('priceSync.status_' + l.status)) + '</span></td>' +
             '<td class="nw muted">' + esc(l.source_updated_at ? l.source_updated_at.replace('T', ' ').slice(0, 16) : '—') + '</td>' +
             '<td>' + changesHtml + '</td>' +
-            '<td class="nw">' + verifyCell + '</td>' +
             '<td class="nw">' + rawBtnCell + '</td>' +
             '<td class="num">' + esc(l.notified_units) + '</td></tr>';
         });
