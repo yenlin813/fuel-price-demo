@@ -2,12 +2,12 @@ name: Petrolimex Official Price Auto-Sync
 
 on:
   schedule:
-    # Daily schedule in Vietnam Time (Asia/Ho_Chi_Minh, UTC+7):
-    # 08:00, 12:00, 15:30, 18:30 ICT
-    - cron: '0 1 * * *'
-    - cron: '0 5 * * *'
-    - cron: '30 8 * * *'
-    - cron: '30 11 * * *'
+    # Daily schedule in Vietnam Time (Asia/Ho_Chi_Minh, UTC+7), shifted +10m off top-of-hour:
+    # 08:10, 12:10, 15:40, 18:40 ICT
+    - cron: '10 1 * * *'
+    - cron: '10 5 * * *'
+    - cron: '40 8 * * *'
+    - cron: '40 11 * * *'
   workflow_dispatch:
 
 concurrency:

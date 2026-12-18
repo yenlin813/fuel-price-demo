@@ -3,7 +3,7 @@
 Cloud Petrolimex Auto-Sync for GitHub Pages + Supabase Demo.
 Uses Python 3.11+ standard library only (no pip dependencies required).
 
-Runs on GitHub Actions at 08:00, 12:00, 15:30, 18:30 Asia/Ho_Chi_Minh (ICT, UTC+7),
+Runs on GitHub Actions at 08:10, 12:10, 15:40, 18:40 Asia/Ho_Chi_Minh (ICT, UTC+7),
 auto-publishes/updates Zone 1 prices into Supabase `fuel_app_state`, writes reconciliation
 logs into `DB.price_sync_logs`, records unit/maintainer notifications in `DB.notifications`,
 and optionally dispatches real SMTP emails if SMTP_HOST/SMTP_USER/SMTP_PASS secrets are set.

@@ -1451,7 +1451,7 @@ input:disabled, select:disabled, textarea:disabled {
   const SYSTEM_SYNC_USER = { user_id: 'system-petrolimex-sync', display_name: 'System (Petrolimex Auto-Sync)', email: 'fuel-price-noreply@chingluh.com', role: 'maintainer', unit_id: null };
   const PETROLIMEX_SOURCE_URL = 'https://www.petrolimex.com.vn/transportation-services.html';
   const PETROLIMEX_API_URL = 'https://www.petrolimex.com.vn/~apis/portals/cms.item/search';
-  const SYNC_SCHEDULE_TIMES = ['08:00', '12:00', '15:30', '18:30'];
+  const SYNC_SCHEDULE_TIMES = ['08:10', '12:10', '15:40', '18:40'];
   const SYNC_GUARD_PCT = 0.30;
   const PETROLIMEX_OIL_MAP = { 'e10ron95-v': 'e10r95m5', 'e5ron92-ii': 'e5r92m2', 'do0.001s-v': 'd001m5', 'do0.05s-ii': 'd005m2', '2-kkerosene': 'ko' };
   function normPlxTitle(s) { return String(s || '').toLowerCase().replace(/\s+/g, '').replace(/,/g, '.'); }
@@ -3969,9 +3969,9 @@ input:disabled, select:disabled, textarea:disabled {
     const FUEL_SERIES_COLORS = { d001m5: '#0b5d8f', d005m2: '#c47a00', e10r95m5: '#1b7a43', e5r92m2: '#7c3aed' };
 
     function renderPriceSync() {
-      const ov = state.priceSync || { schedule: ['08:00', '12:00', '15:30', '18:30'], logs: [], monthly_movement: null };
+      const ov = state.priceSync || { schedule: ['08:10', '12:10', '15:40', '18:40'], logs: [], monthly_movement: null };
       const logs = ov.logs || [];
-      const times = (ov.schedule || ['08:00', '12:00', '15:30', '18:30']).join(' / ');
+      const times = (ov.schedule || ['08:10', '12:10', '15:40', '18:40']).join(' / ');
       const mv = ov.monthly_movement;
       const fuels = (mv && mv.fuels) ? mv.fuels : [];
       const monthSlash = fmtYmSlash(state.syncMonth);
