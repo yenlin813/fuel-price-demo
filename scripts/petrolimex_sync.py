@@ -43,6 +43,21 @@ PETROLIMEX_OIL_MAP = {
     "2-kkerosene": "ko",
 }
 
+ENGLISH_OIL_NAMES = {
+    "e10r95m5": "E10 RON 95-V Gasoline",
+    "e5r92m2": "E5 RON 92-II Gasoline",
+    "d001m5": "Diesel Oil DO 0.001S-V",
+    "d005m2": "Diesel Oil DO 0.05S-II",
+    "r95m5": "RON 95-V Gasoline",
+    "r95m3": "RON 95-III Gasoline",
+    "ko": "Kerosene 2-K",
+    "fo35": "Fuel Oil (Mazut) 3.5S",
+}
+
+
+def en_oil_name(oil_code: str, fallback: str | None = None) -> str:
+    return ENGLISH_OIL_NAMES.get(oil_code, fallback or oil_code)
+
 FEED_QUERY = {
     "FilterBy": {
         "And": [
@@ -379,7 +394,7 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
                 entry["changes"].append(
                     {
                         "oil_code": oc,
-                        "oil_name": oils_by_code[oc]["oil_name"],
+                        "oil_name": en_oil_name(oc, oils_by_code[oc]["oil_name"]),
                         "old_price": op_val,
                         "new_price": np_val,
                         "diff": round(np_val - op_val, 2) if op_val is not None else None,
@@ -405,13 +420,13 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
                 "發布牌告價",
                 d,
                 "; ".join(
-                    f"{oils_by_code[oc]['oil_name']}: {new_map[oc]:,.0f}"
+                    f"{en_oil_name(oc, oils_by_code[oc]['oil_name'])}: {new_map[oc]:,.0f}"
                     for oc in sorted(new_map.keys())
                     if oc in oils_by_code
                 )
                 or f"Auto-published {len(new_map)} oil prices.",
                 SYSTEM_ACTOR,
-                "Petrolimex 官方牌告價自動同步 (Auto-sync)",
+                "Petrolimex official Zone 1 auto-sync",
                 run_at,
             )
             notified_count = 0
@@ -454,7 +469,7 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
                             saw_low = True
                             tag = "[LOW ▼]"
                             rule_dir = f"<= -{tp * 100:.1f}%"
-                        oil_name = oils_by_code.get(c["oil_code"], {}).get("oil_name", c["oil_code"])
+                        oil_name = en_oil_name(c["oil_code"], oils_by_code.get(c["oil_code"], {}).get("oil_name"))
                         latest_base = effective_contract_price(c, d)
                         blocks.append(f"{tag} {oil_name} | Vendor: {c['vendor_name']} ({c['contract_id']})")
                         blocks.append(f"  Contract Price : {latest_base:,.2f} VND")
@@ -510,7 +525,7 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
                             else:
                                 low_cnt += 1
                                 st_txt = "OVER THRESHOLD - TOO LOW ▼"
-                        oil_name = oils_by_code.get(c["oil_code"], {}).get("oil_name", c["oil_code"])
+                        oil_name = en_oil_name(c["oil_code"], oils_by_code.get(c["oil_code"], {}).get("oil_name"))
                         row_lines.append(f"{idx}. {oil_name} | Vendor: {c['vendor_name']}")
                         p_txt = f"{p_val:,.2f}" if p_val is not None else "—"
                         pct_txt = f"{pct_val * 100:+.1f}%" if pct_val is not None else "—"
