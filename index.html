@@ -4175,8 +4175,9 @@ input:disabled, select:disabled, textarea:disabled {
           } else {
             changesHtml += '<span class="muted small">' + esc(l.message || tEn('priceSync.noChanges')) + '</span>';
           }
-          const rawBtnCell = (l.official && l.official.length)
-            ? '<button type="button" class="btn small btn-history" data-a="openRawSyncModal" data-v="' + esc(l.sync_id) + '">Raw Data (' + l.official.length + ')</button>'
+          const mappedOfficial = (l.official || []).filter(o => Boolean(o.oil_code));
+          const rawBtnCell = mappedOfficial.length
+            ? '<button type="button" class="btn small btn-history" data-a="openRawSyncModal" data-v="' + esc(l.sync_id) + '">Raw Data (' + mappedOfficial.length + ')</button>'
             : '<span class="muted">—</span>';
           html += '<tr><td class="nw">' + esc((l.run_at || '').replace('T', ' ').slice(0, 19)) + '</td>' +
             '<td class="nw">' + esc(trigTxt) + '</td>' +
@@ -5038,10 +5039,10 @@ input:disabled, select:disabled, textarea:disabled {
       const verifyTxt = ml.status === 'failed'
         ? tEn('priceSync.status_failed')
         : tEn(modalOk ? 'priceSync.verifyOk' : 'priceSync.verifyBad', { m: ml.matched_count, n: ml.mapped_count });
-      const rowsHtml = (ml.official || []).map(o =>
+      const rowsHtml = (ml.official || []).filter(o => Boolean(o.oil_code)).map(o =>
         '<tr><td class="nw">' + esc(o.en_title || o.title) + '</td>' +
-        '<td class="nw">' + (o.oil_code ? esc(trOilEn(o.oil_code, o.en_title)) : '<span class="muted">' + esc(tEn('priceSync.unmapped')) + '</span>') + '</td>' +
-        '<td class="num">' + fmtNum(o.zone1) + '</td><td class="num muted">' + fmtNum(o.zone2) + '</td>' +
+        '<td class="nw">' + esc(trOilEn(o.oil_code, o.en_title)) + '</td>' +
+        '<td class="num">' + fmtNum(o.zone1) + '</td>' +
         '<td class="num">' + fmtNum(o.system_after) + '</td><td class="num">' + fmtNum(o.system_current) + '</td>' +
         '<td class="nw muted">' + esc(o.last_modified ? o.last_modified.replace('T', ' ').slice(0, 16) : '—') + '</td>' +
         '<td class="nw">' + (o.match === null ? '—' : (o.match ? '✅' : '⚠')) + '</td></tr>'
@@ -5061,7 +5062,7 @@ input:disabled, select:disabled, textarea:disabled {
           '</div>' +
           '<div class="modal-body"><div class="tablewrap"><table class="tbl"><thead><tr>' +
             '<th>' + esc(tEn('priceSync.colPlxProduct')) + '</th><th>' + esc(tEn('priceSync.colMappedOil')) + '</th>' +
-            '<th class="num">' + esc(tEn('priceSync.colZone1')) + '</th><th class="num">' + esc(tEn('priceSync.colZone2')) + '</th>' +
+            '<th class="num">' + esc(tEn('priceSync.colZone1')) + '</th>' +
             '<th class="num">' + esc(tEn('priceSync.colSysAfter')) + '</th><th class="num">' + esc(tEn('priceSync.colSysCurrent')) + '</th>' +
             '<th>' + esc(tEn('priceSync.colOfficialUpdated')) + '</th><th>' + esc(tEn('priceSync.colVerify')) + '</th>' +
           '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div></div>' +
