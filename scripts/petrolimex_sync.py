@@ -404,7 +404,12 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
                 "price",
                 "發布牌告價",
                 d,
-                f"Auto-published {len(new_map)} oil prices from Petrolimex official feed.",
+                "; ".join(
+                    f"{oils_by_code[oc]['oil_name']}: {new_map[oc]:,.0f}"
+                    for oc in sorted(new_map.keys())
+                    if oc in oils_by_code
+                )
+                or f"Auto-published {len(new_map)} oil prices.",
                 SYSTEM_ACTOR,
                 "Petrolimex 官方牌告價自動同步 (Auto-sync)",
                 run_at,
@@ -533,7 +538,7 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
         elif entry["changes"]:
             changed_map = {c["oil_code"]: c for c in entry["changes"]}
             diffs = [
-                f"{c['oil_code']}: {f'{c['old_price']:,.2f}' if c['old_price'] is not None else 'NULL'} -> {c['new_price']:,.2f}"
+                f"{c['oil_name']}: {f'{c['old_price']:,.0f}' if c['old_price'] is not None else 'NULL'} -> {c['new_price']:,.0f}"
                 for c in entry["changes"]
             ]
             for c in entry["changes"]:

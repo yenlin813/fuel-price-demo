@@ -2224,7 +2224,11 @@ input:disabled, select:disabled, textarea:disabled {
         if (!Object.keys(map).length) throw new Error('No prices to publish.');
         const now = nowIsoStr();
         DB.daily_prices[d] = { price_date: d, region: 'Vùng 1', is_published: true, published_by: user.display_name, published_at: now, items: map };
-        addAudit('price', '發布牌告價', d, 'Published ' + Object.keys(map).length + ' oil prices.', user.display_name);
+        const pubDetails = Object.keys(map).sort().map(oc => {
+          const o = DB.oils.find(x => x.oil_code === oc);
+          return (o ? o.oil_name : oc) + ': ' + fmtNum(map[oc]);
+        }).join('; ');
+        addAudit('price', '發布牌告價', d, pubDetails || ('Published ' + Object.keys(map).length + ' oil prices.'), user.display_name);
         let notifiedCount = 0;
         DB.units.forEach(u => {
           if (!u.recipients || !u.recipients.length) return;
@@ -2331,9 +2335,11 @@ input:disabled, select:disabled, textarea:disabled {
           const oldP = hdr.items[it.oil_code];
           const newP = Number(it.posted_price);
           if (oldP !== newP) {
+            const oilObj = DB.oils.find(x => x.oil_code === it.oil_code);
+            const oilLabel = oilObj ? oilObj.oil_name : it.oil_code;
             changed.push(it.oil_code);
             changedMap[it.oil_code] = { oldP, newP };
-            diffs.push(it.oil_code + ': ' + (oldP != null ? oldP : 'NULL') + ' -> ' + newP);
+            diffs.push(oilLabel + ': ' + (oldP != null ? fmtNum(oldP) : 'NULL') + ' -> ' + fmtNum(newP));
             hdr.items[it.oil_code] = newP;
           }
         });
@@ -3392,6 +3398,16 @@ input:disabled, select:disabled, textarea:disabled {
       return { subject: n.subject || '', body: n.body_text || '' };
     }
 
+    function trAuditDetail(text) {
+      let out = String(text || '');
+      out = out.replace(/(^|;\s*)(e10r95m5|e5r92m2|d001m5|d005m2|r95m5|r95m3|ko|fo35)\s*:/g, (_, sep, code) => sep + trOilName(code, code) + ':');
+      Object.entries(OIL_NAME_TO_CODE).forEach(([rawName, code]) => {
+        if (out.includes(rawName + ':')) out = out.split(rawName + ':').join(trOilName(code, rawName) + ':');
+      });
+      out = out.replace(/:\s*(\d+(?:\.\d+)?)\s*(?:->|→)\s*(\d+(?:\.\d+)?)/g, (_, a, b) => ': ' + fmtNum(a) + ' → ' + fmtNum(b));
+      return out;
+    }
+
     function fmtNum(v) {
       if (v == null || v === '') return '—';
       return Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -4438,7 +4454,7 @@ input:disabled, select:disabled, textarea:disabled {
         '<th>' + esc(t('fields.timestamp')) + '</th><th>' + esc(t('fields.actionType')) + '</th><th>' + esc(t('fields.targetRef')) + '</th><th>' + esc(t('fields.detail')) + '</th>' +
         (showReason ? '<th>' + esc(t('fields.reason')) + '</th>' : '') + '<th>' + esc(t('fields.actor')) + '</th></tr></thead><tbody>' +
         (state.audits.length ? state.audits.map(a =>
-          '<tr><td class="nw">' + esc(a.acted_at.replace('T', ' ').slice(0, 19)) + '</td><td class="nw">' + esc(trAction(a.action_type)) + '</td><td class="nw">' + esc(a.target_ref || '—') + '</td><td>' + esc(a.detail_text) + '</td>' +
+          '<tr><td class="nw">' + esc(a.acted_at.replace('T', ' ').slice(0, 19)) + '</td><td class="nw">' + esc(trAction(a.action_type)) + '</td><td class="nw">' + esc(a.target_ref || '—') + '</td><td>' + esc(trAuditDetail(a.detail_text)) + '</td>' +
           (showReason ? '<td>' + esc(a.reason || '—') + '</td>' : '') + '<td class="nw">' + esc(a.acted_by) + '</td></tr>'
         ).join('') : '<tr><td colspan="6" class="muted">' + esc(t('app.noData')) + '</td></tr>') +
         '</tbody></table></div></section>';
