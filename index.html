@@ -3297,6 +3297,7 @@ input:disabled, select:disabled, textarea:disabled {
       syncMonth: CURRENT_YM,
       syncFuel: 'all',
       syncOnlyChanged: false,
+      rawModalSyncId: null,
       priceSync: null,
       // Viewer / Exec
       cMonth: CURRENT_YM,
@@ -4157,11 +4158,12 @@ input:disabled, select:disabled, textarea:disabled {
           '<th>' + esc(tEn('priceSync.colOfficialUpdated')) + '</th>' +
           '<th>' + esc(tEn('priceSync.colChanges')) + '</th>' +
           '<th>' + esc(tEn('priceSync.colVerify')) + '</th>' +
+          '<th>Raw Data</th>' +
           '<th class="num">' + esc(tEn('priceSync.colNotified')) + '</th>' +
         '</tr></thead><tbody>';
 
       if (!filteredRuns.length) {
-        html += '<tr><td colspan="8" class="muted">' + esc(tEn('app.noData')) + '</td></tr>';
+        html += '<tr><td colspan="9" class="muted">' + esc(tEn('app.noData')) + '</td></tr>';
       } else {
         filteredRuns.forEach(l => {
           const verifyOk = l.status !== 'failed' && l.mapped_count > 0 && l.matched_count === l.mapped_count;
@@ -4177,26 +4179,12 @@ input:disabled, select:disabled, textarea:disabled {
           } else {
             changesHtml += '<span class="muted small">' + esc(l.message || tEn('priceSync.noChanges')) + '</span>';
           }
-          if (l.official && l.official.length) {
-            changesHtml += '<details style="margin-top:6px"><summary class="small" style="cursor:pointer;color:var(--accent)">' +
-              esc(tEn('priceSync.detailSummary')) + ' (' + l.official.length + ')</summary>' +
-              '<div class="tablewrap" style="margin-top:6px"><table class="tbl"><thead><tr>' +
-              '<th>' + esc(tEn('priceSync.colPlxProduct')) + '</th><th>' + esc(tEn('priceSync.colMappedOil')) + '</th>' +
-              '<th class="num">' + esc(tEn('priceSync.colZone1')) + '</th><th class="num">' + esc(tEn('priceSync.colZone2')) + '</th>' +
-              '<th class="num">' + esc(tEn('priceSync.colSysAfter')) + '</th><th class="num">' + esc(tEn('priceSync.colSysCurrent')) + '</th>' +
-              '<th>' + esc(tEn('priceSync.colOfficialUpdated')) + '</th><th>' + esc(tEn('priceSync.colVerify')) + '</th></tr></thead><tbody>' +
-              l.official.map(o =>
-                '<tr><td class="nw">' + esc(o.en_title || o.title) + '</td>' +
-                '<td class="nw">' + (o.oil_code ? esc(trOilEn(o.oil_code, o.en_title)) : '<span class="muted">' + esc(tEn('priceSync.unmapped')) + '</span>') + '</td>' +
-                '<td class="num">' + fmtNum(o.zone1) + '</td><td class="num muted">' + fmtNum(o.zone2) + '</td>' +
-                '<td class="num">' + fmtNum(o.system_after) + '</td><td class="num">' + fmtNum(o.system_current) + '</td>' +
-                '<td class="nw muted">' + esc(o.last_modified ? o.last_modified.replace('T', ' ').slice(0, 16) : '—') + '</td>' +
-                '<td class="nw">' + (o.match === null ? '—' : (o.match ? '✅' : '⚠')) + '</td></tr>'
-              ).join('') + '</tbody></table></div></details>';
-          }
           const verifyCell = l.status === 'failed'
             ? '<span class="pill bad">' + esc(tEn('priceSync.status_failed')) + '</span>'
             : '<span class="pill ' + (verifyOk ? 'good' : 'warn') + '">' + esc(tEn(verifyOk ? 'priceSync.verifyOk' : 'priceSync.verifyBad', { m: l.matched_count, n: l.mapped_count })) + '</span>';
+          const rawBtnCell = (l.official && l.official.length)
+            ? '<button type="button" class="btn small btn-history" data-a="openRawSyncModal" data-v="' + esc(l.sync_id) + '">Raw Data (' + l.official.length + ')</button>'
+            : '<span class="muted">—</span>';
           html += '<tr><td class="nw">' + esc((l.run_at || '').replace('T', ' ').slice(0, 19)) + '</td>' +
             '<td class="nw">' + esc(trigTxt) + '</td>' +
             '<td class="nw">' + esc(l.price_date) + '</td>' +
@@ -4204,6 +4192,7 @@ input:disabled, select:disabled, textarea:disabled {
             '<td class="nw muted">' + esc(l.source_updated_at ? l.source_updated_at.replace('T', ' ').slice(0, 16) : '—') + '</td>' +
             '<td>' + changesHtml + '</td>' +
             '<td class="nw">' + verifyCell + '</td>' +
+            '<td class="nw">' + rawBtnCell + '</td>' +
             '<td class="num">' + esc(l.notified_units) + '</td></tr>';
         });
       }
@@ -5048,6 +5037,51 @@ input:disabled, select:disabled, textarea:disabled {
       '</div>';
     }
 
+    function renderRawSyncModal() {
+      if (state.rawModalSyncId == null || !state.priceSync || !state.priceSync.logs) return '';
+      const ml = state.priceSync.logs.find(x => String(x.sync_id) === String(state.rawModalSyncId));
+      if (!ml) return '';
+      const modalOk = ml.status !== 'failed' && ml.mapped_count > 0 && ml.matched_count === ml.mapped_count;
+      const statusCls = (ml.status === 'published' || ml.status === 'no_change') ? 'good' : (ml.status === 'changed' ? 'info' : 'bad');
+      const trigTxt = ml.trigger === 'schedule' ? tEn('priceSync.trigger_schedule') : tEn('priceSync.trigger_manual', { name: trActorEn(ml.triggered_by) });
+      const verifyTxt = ml.status === 'failed'
+        ? tEn('priceSync.status_failed')
+        : tEn(modalOk ? 'priceSync.verifyOk' : 'priceSync.verifyBad', { m: ml.matched_count, n: ml.mapped_count });
+      const rowsHtml = (ml.official || []).map(o =>
+        '<tr><td class="nw">' + esc(o.en_title || o.title) + '</td>' +
+        '<td class="nw">' + (o.oil_code ? esc(trOilEn(o.oil_code, o.en_title)) : '<span class="muted">' + esc(tEn('priceSync.unmapped')) + '</span>') + '</td>' +
+        '<td class="num">' + fmtNum(o.zone1) + '</td><td class="num muted">' + fmtNum(o.zone2) + '</td>' +
+        '<td class="num">' + fmtNum(o.system_after) + '</td><td class="num">' + fmtNum(o.system_current) + '</td>' +
+        '<td class="nw muted">' + esc(o.last_modified ? o.last_modified.replace('T', ' ').slice(0, 16) : '—') + '</td>' +
+        '<td class="nw">' + (o.match === null ? '—' : (o.match ? '✅' : '⚠')) + '</td></tr>'
+      ).join('');
+      return '<div class="modal-backdrop" data-a="closeRawSyncModalBackdrop" role="dialog" aria-modal="true">' +
+        '<div class="modal-dialog">' +
+          '<div class="modal-header">' +
+            '<div><h2>Official Raw Data · ' + esc((ml.run_at || '').replace('T', ' ').slice(0, 19)) + ' <span class="pill ' + statusCls + '">' + esc(tEn('priceSync.status_' + ml.status)) + '</span></h2>' +
+            '<div class="small muted" style="margin-top:4px">' + esc(verifyTxt) + '</div></div>' +
+            '<button type="button" class="btn small" data-a="closeRawSyncModal" aria-label="Close">✕</button>' +
+          '</div>' +
+          '<div class="modal-meta">' +
+            '<span><strong>' + esc(tEn('priceSync.colTrigger')) + ':</strong> ' + esc(trigTxt) + '</span>' +
+            '<span><strong>' + esc(tEn('priceSync.colPriceDate')) + ':</strong> ' + esc(ml.price_date) + '</span>' +
+            '<span><strong>' + esc(tEn('priceSync.colOfficialUpdated')) + ':</strong> ' + esc(ml.source_updated_at ? ml.source_updated_at.replace('T', ' ').slice(0, 16) : '—') + '</span>' +
+            '<span><strong>' + esc(tEn('priceSync.colNotified')) + ':</strong> ' + esc(ml.notified_units) + '</span>' +
+          '</div>' +
+          '<div class="modal-body"><div class="tablewrap"><table class="tbl"><thead><tr>' +
+            '<th>' + esc(tEn('priceSync.colPlxProduct')) + '</th><th>' + esc(tEn('priceSync.colMappedOil')) + '</th>' +
+            '<th class="num">' + esc(tEn('priceSync.colZone1')) + '</th><th class="num">' + esc(tEn('priceSync.colZone2')) + '</th>' +
+            '<th class="num">' + esc(tEn('priceSync.colSysAfter')) + '</th><th class="num">' + esc(tEn('priceSync.colSysCurrent')) + '</th>' +
+            '<th>' + esc(tEn('priceSync.colOfficialUpdated')) + '</th><th>' + esc(tEn('priceSync.colVerify')) + '</th>' +
+          '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div></div>' +
+          '<div class="modal-footer">' +
+            '<a class="btn small" href="' + esc(ml.source_url) + '" target="_blank" rel="noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">' + esc(tEn('priceSync.openSource')) + ' ↗</a>' +
+            '<button type="button" class="btn" data-a="closeRawSyncModal">Close</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }
+
     function render() {
       applyLocaleMeta();
       const el = document.getElementById('app');
@@ -5061,7 +5095,7 @@ input:disabled, select:disabled, textarea:disabled {
       if (state.user.role === 'maintainer') body = renderMaintainer();
       else if (state.user.role === 'admin') body = renderAdmin();
       else body = renderComparison();
-      el.innerHTML = renderHeader() + '<main style="display:flex;flex-direction:column;gap:14px">' + body + '</main>' + renderHistoryModal();
+      el.innerHTML = renderHeader() + '<main style="display:flex;flex-direction:column;gap:14px">' + body + '</main>' + renderHistoryModal() + renderRawSyncModal();
     }
 
     function collectDraftItems() {
@@ -5113,6 +5147,9 @@ input:disabled, select:disabled, textarea:disabled {
         if (a === 'closeHistoryModalBackdrop') { if (e.target !== btn) return; state.historyModalCid = null; state.adjAction = null; render(); return; }
         if (a === 'closeHistoryModal') { state.historyModalCid = null; state.adjAction = null; render(); return; }
         if (a === 'openHistoryModal') { state.historyModalCid = btn.dataset.v; state.adjAction = null; render(); return; }
+        if (a === 'openRawSyncModal') { state.rawModalSyncId = btn.dataset.v; render(); return; }
+        if (a === 'closeRawSyncModal') { state.rawModalSyncId = null; render(); return; }
+        if (a === 'closeRawSyncModalBackdrop') { if (e.target !== btn) return; state.rawModalSyncId = null; render(); return; }
         if (a === 'openAdjFromModal') {
           const tc = state.contracts.find(x => x.contract_id === btn.dataset.v);
           state.historyModalCid = null;
@@ -5139,7 +5176,7 @@ input:disabled, select:disabled, textarea:disabled {
           render();
           return;
         }
-        if (a === 'tab') { state.tab = btn.dataset.v; state.historyModalCid = null; state.adjAction = null; await loadTabData(); render(); return; }
+        if (a === 'tab') { state.tab = btn.dataset.v; state.historyModalCid = null; state.rawModalSyncId = null; state.adjAction = null; await loadTabData(); render(); return; }
         if (a === 'toggleSignal') { state.signalFilter = state.signalFilter === btn.dataset.v ? '' : btn.dataset.v; render(); return; }
         if (a === 'clearSignal') { state.signalFilter = ''; render(); return; }
         if (a === 'drillAnnual') {
