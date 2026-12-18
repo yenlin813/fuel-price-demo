@@ -4142,8 +4142,7 @@ input:disabled, select:disabled, textarea:disabled {
 
       html += '<section class="card"><div class="card-h"><h2>' + esc(tEn('priceSync.title')) + ' (' + esc(monthSlash) + ')</h2>' +
         '<div class="row">' +
-          '<button type="button" class="btn small' + (!state.syncOnlyChanged ? ' primary' : '') + '" data-a="setSyncRunsFilter" data-v="all">All Runs</button>' +
-          '<button type="button" class="btn small' + (state.syncOnlyChanged ? ' primary' : '') + '" data-a="setSyncRunsFilter" data-v="chg">Price Changes Only</button>' +
+          '<button type="button" class="btn small' + (state.syncOnlyChanged ? ' primary' : '') + '" aria-pressed="' + (state.syncOnlyChanged ? 'true' : 'false') + '" data-a="setSyncRunsFilter">Price Changes Only</button>' +
         '</div></div>' +
         '<div class="kpis" style="margin-bottom:12px">' +
           '<div class="kpi"><span>' + esc(tEn('priceSync.lastRun')) + '</span><strong style="font-size:1.05rem">' + esc(lastLog ? lastLog.run_at.replace('T', ' ').slice(0, 16) : tEn('priceSync.never')) + '</strong></div>' +
@@ -5208,7 +5207,7 @@ input:disabled, select:disabled, textarea:disabled {
           state.flash = log ? { kind: 'warn', msg: log.subject } : { kind: 'ok', msg: t('maintainer.reminderSkipped') };
         }
         else if (a === 'setSyncFuel') { state.syncFuel = btn.dataset.v || 'all'; render(); return; }
-        else if (a === 'setSyncRunsFilter') { state.syncOnlyChanged = btn.dataset.v === 'chg'; render(); return; }
+        else if (a === 'setSyncRunsFilter') { state.syncOnlyChanged = !state.syncOnlyChanged; render(); return; }
         else if (a === 'runSyncNow') {
           const res = await api('/api/v1/price-sync/run', { method: 'POST' });
           await loadTabData();
