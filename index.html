@@ -767,6 +767,29 @@ input:disabled, select:disabled, textarea:disabled {
 .chart .th-blue { stroke: #4472c4; stroke-width: 1.3; stroke-dasharray: 5 4; }
 .chart .th-zero { stroke: var(--muted); stroke-width: 1; }
 
+.pill-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.pill-tab {
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+.pill-tab:hover { background: var(--surface2); color: var(--fg); }
+.pill-tab.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.clickable-row { cursor: pointer; }
+.clickable-row:hover td { background: var(--surface2); }
+
 .cal-grid td.pick-day {
   cursor: pointer;
 }
@@ -1568,6 +1591,92 @@ input:disabled, select:disabled, textarea:disabled {
       return Object.assign({}, o, { system_after: sa, system_current: o.oil_code && cur[o.oil_code] != null ? Number(cur[o.oil_code]) : null, match });
     });
     return Object.assign({}, l, { official, mapped_count: mapped, matched_count: matched });
+  }
+  function computeMonthlyMovement(year, month) {
+    const today = todayDateStr();
+    const dim = daysInMonth(year, month);
+    const mStart = year + '-' + pad2(month) + '-01';
+    const mEnd = year + '-' + pad2(month) + '-' + pad2(dim);
+    let activeDays = 0;
+    let effEnd = mStart;
+    if (today >= mStart) {
+      activeDays = today < mEnd ? Number(today.slice(8, 10)) : dim;
+      effEnd = today < mEnd ? today : mEnd;
+    }
+    const pubDates = Object.keys(DB.daily_prices || {}).filter(d => DB.daily_prices[d].is_published && d <= effEnd).sort();
+    const priorDates = pubDates.filter(d => d < mStart);
+    const priorMap = {};
+    priorDates.forEach(d => {
+      const items = DB.daily_prices[d].items || {};
+      Object.keys(items).forEach(oc => { if (items[oc] != null) priorMap[oc] = Number(items[oc]); });
+    });
+
+    const syncTsByDateOil = {};
+    (DB.price_sync_logs || []).slice().reverse().forEach(sl => {
+      if (sl.price_date >= mStart && sl.price_date <= effEnd && (sl.status === 'published' || sl.status === 'changed')) {
+        const ts = String(sl.source_updated_at || sl.run_at || sl.price_date).replace('T', ' ').slice(0, 16);
+        (sl.changes || []).forEach(ch => { if (ch.oil_code) syncTsByDateOil[sl.price_date + '|' + ch.oil_code] = ts; });
+      }
+    });
+
+    const activeOils = (DB.oils || []).filter(o => o.is_active).slice().sort((a, b) => a.oil_code.localeCompare(b.oil_code));
+    const fuels = activeOils.map(o => {
+      const oc = o.oil_code;
+      const enName = oilEnName(oc, o.oil_name);
+      if (activeDays === 0) return { oil_code: oc, oil_name: enName, adjustment_count: 0, daily: [], events: [] };
+      let running = priorMap[oc] != null ? Number(priorMap[oc]) : null;
+      const hdr1 = DB.daily_prices[mStart];
+      if (hdr1 && hdr1.is_published && hdr1.items && hdr1.items[oc] != null) running = Number(hdr1.items[oc]);
+
+      const daily = [];
+      const events = [];
+      if (running != null) {
+        const upd1 = syncTsByDateOil[mStart + '|' + oc] || (hdr1 && hdr1.published_at ? String(hdr1.published_at).replace('T', ' ').slice(0, 16) : mStart);
+        events.push({ date: mStart, updated_at: upd1, prev_price: null, new_price: running, diff: null, pct: null, is_start: true });
+      }
+
+      for (let dNum = 1; dNum <= activeDays; dNum++) {
+        const curD = year + '-' + pad2(month) + '-' + pad2(dNum);
+        const hdr = DB.daily_prices[curD];
+        const rawP = (hdr && hdr.is_published && hdr.items && hdr.items[oc] != null) ? Number(hdr.items[oc]) : null;
+        let changedHere = false;
+        const prevP = running;
+        if (rawP != null) {
+          const updStr = syncTsByDateOil[curD + '|' + oc] || (hdr.published_at ? String(hdr.published_at).replace('T', ' ').slice(0, 16) : curD);
+          if (running == null) {
+            running = rawP;
+            events.push({ date: curD, updated_at: updStr, prev_price: null, new_price: rawP, diff: null, pct: null, is_start: true });
+          } else if (dNum > 1 && Math.abs(rawP - running) >= 0.005) {
+            changedHere = true;
+            const diff = round2(rawP - running);
+            const pct = running > 0 ? round4(diff / running) : null;
+            events.push({ date: curD, updated_at: updStr, prev_price: running, new_price: rawP, diff, pct, is_start: false });
+            running = rawP;
+          }
+        }
+        if (running != null) daily.push({ day: dNum, date: curD, price: running, prev_price: prevP, changed: changedHere });
+      }
+
+      if (!events.length) return { oil_code: oc, oil_name: enName, adjustment_count: 0, daily: [], events: [] };
+      const startP = events[0].new_price;
+      const latestEv = events[events.length - 1];
+      const prevEv = events.length > 1 ? events[events.length - 2] : null;
+      const lastDiff = prevEv ? round2(latestEv.new_price - prevEv.new_price) : null;
+      const lastPct = (prevEv && prevEv.new_price > 0 && lastDiff != null) ? round4(lastDiff / prevEv.new_price) : null;
+      const ps = events.map(e => e.new_price);
+      const lowP = Math.min(...ps), highP = Math.max(...ps);
+      const ampPct = lowP > 0 ? round4((highP - lowP) / lowP) : null;
+      const mtdDiff = round2(latestEv.new_price - startP);
+      const mtdPct = startP > 0 ? round4(mtdDiff / startP) : null;
+      return {
+        oil_code: oc, oil_name: enName, start_price: startP, latest_price: latestEv.new_price,
+        latest_updated_at: latestEv.updated_at, prev_adj_price: prevEv ? prevEv.new_price : null,
+        last_diff: lastDiff, last_pct: lastPct, low_price: lowP, high_price: highP,
+        amplitude_pct: ampPct, mtd_diff: mtdDiff, mtd_pct: mtdPct,
+        adjustment_count: Math.max(0, events.length - 1), daily, events
+      };
+    });
+    return { year, month, days_in_month: dim, active_days: activeDays, fuels };
   }
   function serializeContract(c) {
     const unit = DB.units.find(u => u.unit_id === c.unit_id);
@@ -2852,7 +2961,21 @@ input:disabled, select:disabled, textarea:disabled {
     }
     if (path === '/api/v1/price-sync/logs' && method === 'GET') {
       if (user.role !== 'maintainer') throw new Error('Forbidden');
-      return { schedule: SYNC_SCHEDULE_TIMES.slice(), logs: (DB.price_sync_logs || []).slice(0, 300).map(serializeSyncLog) };
+      const nowStr = todayDateStr();
+      const y = Number(qp.get('year')) || Number(nowStr.slice(0, 4));
+      const m = Number(qp.get('month')) || Number(nowStr.slice(5, 7));
+      const mPrefix = y + '-' + pad2(m);
+      const allLogs = DB.price_sync_logs || [];
+      const filteredLogs = (qp.get('year') && qp.get('month'))
+        ? allLogs.filter(l => String(l.price_date || '').startsWith(mPrefix))
+        : allLogs;
+      return {
+        schedule: SYNC_SCHEDULE_TIMES.slice(),
+        year: y,
+        month: m,
+        monthly_movement: computeMonthlyMovement(y, m),
+        logs: filteredLogs.slice(0, 300).map(serializeSyncLog)
+      };
     }
     if (path === '/api/v1/price-sync/run' && method === 'POST') {
       if (user.role !== 'maintainer') throw new Error('Forbidden');
@@ -3171,6 +3294,9 @@ input:disabled, select:disabled, textarea:disabled {
       mDraft: {},
       mCorrectionMode: false,
       mReason: '',
+      syncMonth: CURRENT_YM,
+      syncFuel: 'all',
+      syncOnlyChanged: false,
       priceSync: null,
       // Viewer / Exec
       cMonth: CURRENT_YM,
@@ -3615,7 +3741,8 @@ input:disabled, select:disabled, textarea:disabled {
             state.mCorrectionMode = false;
             state.mReason = '';
           } else if (state.tab === 'sync') {
-            state.priceSync = await api('/api/v1/price-sync/logs');
+            const [sy, sm] = state.syncMonth.split('-');
+            state.priceSync = await api('/api/v1/price-sync/logs?year=' + Number(sy) + '&month=' + Number(sm));
           } else if (state.tab === 'audit') {
             state.audits = await api('/api/v1/audit/price');
           } else if (state.tab === 'notify') {
@@ -3839,10 +3966,16 @@ input:disabled, select:disabled, textarea:disabled {
       ).join('') + '</nav>';
     }
 
+    const FUEL_SERIES_COLORS = { d001m5: '#0b5d8f', d005m2: '#c47a00', e10r95m5: '#1b7a43', e5r92m2: '#7c3aed' };
+
     function renderPriceSync() {
-      const ov = state.priceSync || { schedule: ['08:00', '12:00', '15:30', '18:30'], logs: [] };
+      const ov = state.priceSync || { schedule: ['08:00', '12:00', '15:30', '18:30'], logs: [], monthly_movement: null };
       const logs = ov.logs || [];
       const times = (ov.schedule || ['08:00', '12:00', '15:30', '18:30']).join(' / ');
+      const mv = ov.monthly_movement;
+      const fuels = (mv && mv.fuels) ? mv.fuels : [];
+      const monthSlash = fmtYmSlash(state.syncMonth);
+      const activeFuelObj = state.syncFuel === 'all' ? null : (fuels.find(f => f.oil_code === state.syncFuel) || null);
       const lastLog = logs[0] || null;
       const lastChange = logs.find(l => (l.changes || []).length > 0) || null;
       const statusPillCls = st => (st === 'published' || st === 'no_change') ? 'good' : (st === 'changed' ? 'info' : 'bad');
@@ -3854,12 +3987,163 @@ input:disabled, select:disabled, textarea:disabled {
                 : tEn('priceSync.verifyBad', { m: lastLog.matched_count, n: lastLog.mapped_count })))
         : tEn('priceSync.never');
 
-      let html = '<section class="card"><div class="card-h"><h2>' + esc(tEn('priceSync.title')) + '</h2>' +
-        '<div class="row">' +
+      const filteredRuns = logs.filter(l => {
+        if (state.syncOnlyChanged && !(l.changes && l.changes.length)) return false;
+        if (state.syncFuel !== 'all' && l.changes && l.changes.length && !l.changes.some(c => c.oil_code === state.syncFuel)) return false;
+        return true;
+      });
+
+      const W = 780, H = 250, padL = 62, padR = 46, padT = 24, padB = 30;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const maxDay = Math.max(1, (mv && mv.active_days) || 1);
+      const xForDay = d => (maxDay <= 1 ? padL + plotW / 2 : padL + ((d - 1) / (maxDay - 1)) * plotW);
+
+      let chartBlock = '';
+      if (state.syncFuel === 'all') {
+        const validFuels = fuels.filter(f => f.daily && f.daily.length && f.start_price > 0);
+        const allPcts = [];
+        const series = validFuels.map(f => {
+          const pts = f.daily.map(pt => {
+            const pct = ((pt.price - f.start_price) / f.start_price) * 100;
+            allPcts.push(pct);
+            return Object.assign({}, pt, { pct });
+          });
+          return { f, pts, color: FUEL_SERIES_COLORS[f.oil_code] || '#0b5d8f' };
+        });
+        const minP = allPcts.length ? Math.min(-5, Math.floor((Math.min(...allPcts) - 2) / 5) * 5) : -10;
+        const maxP = allPcts.length ? Math.max(5, Math.ceil((Math.max(...allPcts) + 2) / 5) * 5) : 10;
+        const span = Math.max(10, maxP - minP);
+        const yPct = v => padT + (1 - (v - minP) / span) * plotH;
+        const step = span > 25 ? 10 : 5;
+        let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="chart">';
+        for (let tk = minP; tk <= maxP; tk += step) {
+          const y = yPct(tk).toFixed(1);
+          svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" class="' + (tk === 0 ? 'th-zero' : 'gl') + '" />' +
+            '<text x="' + (padL - 8) + '" y="' + (Number(y) + 4) + '" text-anchor="end" class="ax">' + (tk > 0 ? '+' + tk : tk) + '%</text>';
+        }
+        series.forEach(({ f, pts, color }) => {
+          const poly = pts.map(p => xForDay(p.day).toFixed(1) + ',' + yPct(p.pct).toFixed(1)).join(' ');
+          svg += '<polyline fill="none" stroke="' + color + '" stroke-width="2.4" points="' + poly + '" />';
+          pts.filter((p, i) => p.changed || i === 0 || i === pts.length - 1).forEach(p => {
+            svg += '<circle cx="' + xForDay(p.day).toFixed(1) + '" cy="' + yPct(p.pct).toFixed(1) + '" r="' + (p.changed ? 4.5 : 3) + '" fill="' + color + '">' +
+              '<title>' + esc(f.oil_name + ' (' + p.date + '): ' + fmtNum(p.price) + ' VND (' + (p.pct >= 0 ? '+' : '') + p.pct.toFixed(1) + '%)') + '</title></circle>';
+          });
+          const last = pts[pts.length - 1];
+          svg += '<text x="' + (xForDay(last.day) + 6).toFixed(1) + '" y="' + (yPct(last.pct) + 4).toFixed(1) + '" font-size="11" font-weight="600" fill="' + color + '">' +
+            (last.pct >= 0 ? '+' : '') + last.pct.toFixed(1) + '%</text>';
+        });
+        for (let d = 1; d <= maxDay; d++) {
+          if (d === 1 || d % 3 === 0 || d === maxDay) {
+            svg += '<text x="' + xForDay(d).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" class="ax">' + d + '</text>';
+          }
+        }
+        svg += '</svg>';
+        chartBlock = '<div class="card" style="padding:12px;margin-bottom:4px"><div class="card-h" style="margin-bottom:6px">' +
+          '<div><h3 style="margin:0;font-size:.96rem">MTD Official Price Change % Comparison (' + esc(monthSlash) + ')</h3>' +
+          '<p class="small muted" style="margin:2px 0 0">Normalized against Month Start (0.0%) so all fuel grades can be compared together</p></div>' +
+          '<div class="legend">' + series.map(({ f, color }) => '<span><i class="sw" style="background:' + color + '"></i>' + esc(f.oil_name) + '</span>').join('') + '</div></div>' +
+          (validFuels.length ? svg : '<p class="muted small">No published official price data for ' + esc(monthSlash) + '.</p>') + '</div>';
+      } else if (activeFuelObj && activeFuelObj.daily && activeFuelObj.daily.length) {
+        const color = FUEL_SERIES_COLORS[activeFuelObj.oil_code] || '#0b5d8f';
+        const prices = activeFuelObj.daily.map(p => p.price);
+        const pMin = Math.floor((Math.min(...prices) * 0.98) / 200) * 200;
+        const pMax = Math.ceil((Math.max(...prices) * 1.02) / 200) * 200;
+        const pSpan = Math.max(400, pMax - pMin);
+        const yVal = v => padT + (1 - (v - pMin) / pSpan) * plotH;
+        const poly = activeFuelObj.daily.map(p => xForDay(p.day).toFixed(1) + ',' + yVal(p.price).toFixed(1)).join(' ');
+        const fDay = activeFuelObj.daily[0].day, lDay = activeFuelObj.daily[activeFuelObj.daily.length - 1].day;
+        const area = xForDay(fDay).toFixed(1) + ',' + (padT + plotH) + ' ' + poly + ' ' + xForDay(lDay).toFixed(1) + ',' + (padT + plotH);
+        let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="chart">';
+        [0, 0.25, 0.5, 0.75, 1].forEach(r => {
+          const val = Math.round(pMin + r * pSpan), y = yVal(val).toFixed(1);
+          svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" class="gl" />' +
+            '<text x="' + (padL - 8) + '" y="' + (Number(y) + 4) + '" text-anchor="end" class="ax">' + fmtNum(val) + '</text>';
+        });
+        svg += '<polygon points="' + area + '" fill="' + color + '" fill-opacity="0.10" />';
+        svg += '<polyline fill="none" stroke="' + color + '" stroke-width="2.4" points="' + poly + '" />';
+        activeFuelObj.daily.filter((p, i, arr) => p.changed || i === 0 || i === arr.length - 1).forEach(p => {
+          const cx = xForDay(p.day).toFixed(1), cy = yVal(p.price).toFixed(1);
+          const diff = p.prev_price != null ? p.price - p.prev_price : 0;
+          const lbl = p.changed ? (fmtNum(p.price) + ' (' + fmtSignedNum(diff) + ')') : fmtNum(p.price);
+          svg += '<circle cx="' + cx + '" cy="' + cy + '" r="' + (p.changed ? 4.8 : 3.4) + '" fill="' + color + '"><title>' + esc(p.date + ': ' + fmtNum(p.price) + ' VND') + '</title></circle>' +
+            '<text x="' + cx + '" y="' + (Number(cy) - 8) + '" text-anchor="middle" class="vl">' + esc(lbl) + '</text>';
+        });
+        for (let d = 1; d <= maxDay; d++) {
+          if (d === 1 || d % 3 === 0 || d === maxDay) {
+            svg += '<text x="' + xForDay(d).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" class="ax">' + d + '</text>';
+          }
+        }
+        svg += '</svg>';
+        chartBlock = '<div class="card" style="padding:12px;margin-bottom:4px"><div class="card-h" style="margin-bottom:6px">' +
+          '<div><h3 style="margin:0;font-size:.96rem">' + esc(activeFuelObj.oil_name) + ' — Daily Zone 1 Price Trend (' + esc(monthSlash) + ')</h3>' +
+          '<p class="small muted" style="margin:2px 0 0">Step trend of official Zone 1 prices (VND) · Dots mark official adjustments</p></div>' +
+          '<div class="legend"><span><i class="sw" style="background:' + color + '"></i>Official Zone 1 (VND)</span></div></div>' + svg + '</div>';
+      } else {
+        chartBlock = '<p class="muted small">No published official price data for ' + esc(monthSlash) + '.</p>';
+      }
+
+      let html = '<section class="card"><div class="card-h">' +
+        '<div><h2>Official Fuel Price Movement &amp; Amplitude</h2><p class="small muted" style="margin:2px 0 0">' + esc(tEn('priceSync.hint', { times })) + (typeof CLOUD_CFG !== 'undefined' ? '<br>' + esc(tEn('priceSync.demoNote')) : '') + '</p></div>' +
+        '<div class="row"><label class="fld"><span>Month</span>' + monthSelectHtml('syncMonth', state.syncMonth) + '</label>' +
         '<a class="btn" href="https://www.petrolimex.com.vn/transportation-services.html" target="_blank" rel="noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">' + esc(tEn('priceSync.openSource')) + '</a>' +
-        '<button type="button" class="btn primary" data-a="runSyncNow">' + esc(t('priceSync.runNow')) + '</button>' +
+        '<button type="button" class="btn primary" data-a="runSyncNow">' + esc(tEn('priceSync.runNow')) + '</button>' +
         '</div></div>' +
-        '<div class="flash ok small">' + esc(tEn('priceSync.hint', { times })) + (typeof CLOUD_CFG !== 'undefined' ? '<br>' + esc(tEn('priceSync.demoNote')) : '') + '</div>' +
+        '<div class="pill-tabs" style="margin-bottom:12px">' +
+          '<button type="button" class="pill-tab' + (state.syncFuel === 'all' ? ' on' : '') + '" data-a="setSyncFuel" data-v="all">All Fuels (Overview)</button>' +
+          fuels.map(f => '<button type="button" class="pill-tab' + (state.syncFuel === f.oil_code ? ' on' : '') + '" data-a="setSyncFuel" data-v="' + esc(f.oil_code) + '">' + esc(f.oil_name) + '</button>').join('') +
+        '</div>' +
+        (activeFuelObj ? (
+          '<div class="kpis" style="margin-bottom:12px">' +
+            '<div class="kpi"><span>Latest Official Zone 1</span><strong style="font-size:1.05rem">' + fmtNum(activeFuelObj.latest_price) + ' VND</strong><span class="small muted">Month Start: ' + fmtNum(activeFuelObj.start_price) + '</span></div>' +
+            '<div class="kpi"><span>MTD Change (' + esc(monthSlash) + ')</span><strong style="font-size:1.05rem">' + fmtSignedNum(activeFuelObj.mtd_diff) + ' (' + fmtPct(activeFuelObj.mtd_pct) + ')</strong></div>' +
+            '<div class="kpi"><span>Month Low ~ High</span><strong style="font-size:1.05rem">' + (activeFuelObj.low_price != null ? fmtNum(activeFuelObj.low_price) + ' ~ ' + fmtNum(activeFuelObj.high_price) : '—') + '</strong></div>' +
+            '<div class="kpi"><span>Month Amplitude</span><strong style="font-size:1.05rem">' + (activeFuelObj.amplitude_pct != null ? (Number(activeFuelObj.amplitude_pct) * 100).toFixed(1) + '% (' + activeFuelObj.adjustment_count + ' adj.)' : '—') + '</strong></div>' +
+          '</div>'
+        ) : '') +
+        chartBlock + '</section>';
+
+      if (state.syncFuel === 'all') {
+        html += '<section class="card"><div class="card-h"><h2>Monthly Amplitude Summary Table (' + esc(monthSlash) + ')</h2>' +
+          '<span class="small muted">Click any row to open individual fuel trend &amp; adjustments</span></div>' +
+          '<div class="tablewrap"><table class="tbl"><thead><tr>' +
+            '<th>Fuel Name</th><th class="num">Month Start</th><th class="num">Latest Zone 1</th><th>Last Adjustment</th>' +
+            '<th class="num">Low ~ High</th><th class="num">Amplitude</th><th class="num">MTD %</th>' +
+          '</tr></thead><tbody>' +
+          (fuels.length ? fuels.map(f => {
+            const adjTxt = (f.prev_adj_price != null && f.latest_price != null)
+              ? (fmtNum(f.prev_adj_price) + ' → ' + fmtNum(f.latest_price) + ' (' + fmtSignedNum(f.last_diff) + ' / ' + fmtPct(f.last_pct) + ')')
+              : 'No change this month';
+            return '<tr class="clickable-row" data-a="setSyncFuel" data-v="' + esc(f.oil_code) + '">' +
+              '<td class="nw"><strong>' + esc(f.oil_name) + '</strong></td>' +
+              '<td class="num">' + fmtNum(f.start_price) + '</td>' +
+              '<td class="num"><strong>' + fmtNum(f.latest_price) + '</strong></td>' +
+              '<td class="small">' + esc(adjTxt) + '</td>' +
+              '<td class="num muted">' + (f.low_price != null ? fmtNum(f.low_price) + ' ~ ' + fmtNum(f.high_price) : '—') + '</td>' +
+              '<td class="num"><strong>' + (f.amplitude_pct != null ? (Number(f.amplitude_pct) * 100).toFixed(1) + '%' : '—') + '</strong></td>' +
+              '<td class="num"><strong>' + fmtPct(f.mtd_pct) + '</strong></td></tr>';
+          }).join('') : '<tr><td colspan="7" class="muted">' + esc(tEn('app.noData')) + '</td></tr>') +
+          '</tbody></table></div></section>';
+      } else if (activeFuelObj) {
+        html += '<section class="card"><div class="card-h"><h2>' + esc(activeFuelObj.oil_name) + ' — Official Adjustment Detail (' + esc(monthSlash) + ')</h2>' +
+          '<button type="button" class="btn small" data-a="setSyncFuel" data-v="all">&larr; Back to Overview</button></div>' +
+          '<div class="tablewrap"><table class="tbl"><thead><tr>' +
+            '<th>Official Updated</th><th class="num">Prev Official Price</th><th class="num">New Zone 1 Price</th><th class="num">Diff (VND)</th><th class="num">Change %</th>' +
+          '</tr></thead><tbody>' +
+          ((activeFuelObj.events && activeFuelObj.events.length) ? activeFuelObj.events.map(ev =>
+            '<tr><td class="nw">' + esc(ev.updated_at) + '</td>' +
+            '<td class="num muted">' + (ev.is_start ? 'Month Start' : fmtNum(ev.prev_price)) + '</td>' +
+            '<td class="num"><strong>' + fmtNum(ev.new_price) + '</strong></td>' +
+            '<td class="num">' + fmtSignedNum(ev.diff) + '</td>' +
+            '<td class="num"><strong>' + fmtPct(ev.pct) + '</strong></td></tr>'
+          ).join('') : '<tr><td colspan="5" class="muted">' + esc(tEn('app.noData')) + '</td></tr>') +
+          '</tbody></table></div></section>';
+      }
+
+      html += '<section class="card"><div class="card-h"><h2>' + esc(tEn('priceSync.title')) + ' (' + esc(monthSlash) + ')</h2>' +
+        '<div class="row">' +
+          '<button type="button" class="btn small' + (!state.syncOnlyChanged ? ' primary' : '') + '" data-a="setSyncRunsFilter" data-v="all">All Runs</button>' +
+          '<button type="button" class="btn small' + (state.syncOnlyChanged ? ' primary' : '') + '" data-a="setSyncRunsFilter" data-v="chg">Price Changes Only</button>' +
+        '</div></div>' +
         '<div class="kpis" style="margin-bottom:12px">' +
           '<div class="kpi"><span>' + esc(tEn('priceSync.lastRun')) + '</span><strong style="font-size:1.05rem">' + esc(lastLog ? lastLog.run_at.replace('T', ' ').slice(0, 16) : tEn('priceSync.never')) + '</strong></div>' +
           '<div class="kpi"><span>' + esc(tEn('priceSync.lastChange')) + '</span><strong style="font-size:1.05rem">' + esc(lastChange ? lastChange.price_date + ' (' + lastChange.changes.length + ')' : tEn('priceSync.never')) + '</strong></div>' +
@@ -3876,15 +4160,16 @@ input:disabled, select:disabled, textarea:disabled {
           '<th class="num">' + esc(tEn('priceSync.colNotified')) + '</th>' +
         '</tr></thead><tbody>';
 
-      if (!logs.length) {
+      if (!filteredRuns.length) {
         html += '<tr><td colspan="8" class="muted">' + esc(tEn('app.noData')) + '</td></tr>';
       } else {
-        logs.forEach(l => {
+        filteredRuns.forEach(l => {
           const verifyOk = l.status !== 'failed' && l.mapped_count > 0 && l.matched_count === l.mapped_count;
           const trigTxt = l.trigger === 'schedule' ? tEn('priceSync.trigger_schedule') : tEn('priceSync.trigger_manual', { name: trActorEn(l.triggered_by) });
+          const shownChanges = state.syncFuel === 'all' ? (l.changes || []) : (l.changes || []).filter(c => c.oil_code === state.syncFuel);
           let changesHtml = '';
-          if (l.changes && l.changes.length) {
-            changesHtml += l.changes.map(c => {
+          if (shownChanges.length) {
+            changesHtml += shownChanges.map(c => {
               const pctTxt = c.pct != null ? ' (' + (c.pct > 0 ? '+' : '') + (Number(c.pct) * 100).toFixed(1) + '%)' : '';
               return '<div class="small"><strong>' + esc(trOilEn(c.oil_code, c.oil_name)) + '</strong>: ' +
                 fmtNum(c.old_price) + ' &rarr; <strong>' + fmtNum(c.new_price) + '</strong>' + esc(pctTxt) + '</div>';
@@ -4893,6 +5178,8 @@ input:disabled, select:disabled, textarea:disabled {
           const log = await api('/api/v1/notifications/simulate-reminder?price_date=' + state.mDate, { method: 'POST' });
           state.flash = log ? { kind: 'warn', msg: log.subject } : { kind: 'ok', msg: t('maintainer.reminderSkipped') };
         }
+        else if (a === 'setSyncFuel') { state.syncFuel = btn.dataset.v || 'all'; render(); return; }
+        else if (a === 'setSyncRunsFilter') { state.syncOnlyChanged = btn.dataset.v === 'chg'; render(); return; }
         else if (a === 'runSyncNow') {
           const res = await api('/api/v1/price-sync/run', { method: 'POST' });
           await loadTabData();
@@ -5294,6 +5581,7 @@ input:disabled, select:disabled, textarea:disabled {
       if (c === 'user') { state.userId = e.target.value; state.siteFilter = ''; state.deptFilter = ''; state.oilFilter = ''; state.annualUnitId = ''; state.annualContractId = ''; localStorage.setItem('fuel-price-demo-user', state.userId); await bootUser(); return; }
       if (c === 'locale') { state.locale = e.target.value; localStorage.setItem('fuel-price-locale', state.locale); render(); return; }
       if (c === 'mDate') { state.mDate = e.target.value; await loadTabData(); }
+      else if (c === 'syncMonth') { state.syncMonth = e.target.value; await loadTabData(); }
       else if (c === 'cMonth') { state.cMonth = e.target.value; state.exportToMonth = e.target.value; if (state.exportFromMonth > e.target.value) state.exportFromMonth = e.target.value; await loadTabData(); }
       else if (c === 'exportFromMonth') { state.exportFromMonth = e.target.value; render(); return; }
       else if (c === 'exportToMonth') { state.exportToMonth = e.target.value; render(); return; }
