@@ -1418,6 +1418,12 @@ input:disabled, select:disabled, textarea:disabled {
     const prevDate = dates[dates.length - 1];
     return [prevDate, Object.assign({}, DB.daily_prices[prevDate].items || {})];
   }
+  function latestPublishedPriorPrices(priceDate) {
+    const dates = Object.keys(DB.daily_prices).filter(d => d < priceDate && DB.daily_prices[d] && DB.daily_prices[d].is_published).sort();
+    if (!dates.length) return [null, {}];
+    const prevDate = dates[dates.length - 1];
+    return [prevDate, Object.assign({}, DB.daily_prices[prevDate].items || {})];
+  }
   function addAudit(scope, action, ref, detail, actor, reason) {
     DB.audit_logs.unshift({
       log_id: DB.seq.log++,
@@ -2337,6 +2343,12 @@ input:disabled, select:disabled, textarea:disabled {
           map = Object.assign({}, prevMap);
         }
         if (!Object.keys(map).length) throw new Error('No prices to publish.');
+        const [priorPubDate, priorPubMap] = latestPublishedPriorPrices(d);
+        const changedOilCodes = new Set(
+          !priorPubDate
+            ? Object.keys(map)
+            : Object.keys(map).filter(oc => priorPubMap[oc] == null || Number(priorPubMap[oc]) !== Number(map[oc]))
+        );
         const now = nowIsoStr();
         DB.daily_prices[d] = { price_date: d, region: 'Vùng 1', is_published: true, published_by: user.display_name, published_at: now, items: map };
         const pubDetails = Object.keys(map).sort().map(oc => oilEnName(oc) + ': ' + fmtNum(map[oc])).join('; ');
@@ -2396,6 +2408,8 @@ input:disabled, select:disabled, textarea:disabled {
             addNotif('publish', alertLevel, d, u.unit_id, u.recipients, subj, bdy);
             notifiedCount++;
           } else {
+            const boundSet = new Set(u.bound_oil_codes || []);
+            if (![...changedOilCodes].some(oc => boundSet.has(oc))) return;
             const activeCons = DB.contracts.filter(c => !c.is_void && c.unit_id === u.unit_id && c.start_date <= d && c.end_date >= d);
             const thr = Number(u.threshold_pct || 0.1);
             let highCnt = 0, lowCnt = 0;

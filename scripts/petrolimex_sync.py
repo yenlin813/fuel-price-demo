@@ -406,6 +406,15 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
         if not published:
             if not new_map:
                 raise RuntimeError("No official or previous prices available to publish.")
+            prior_pub_dates = sorted(k for k in daily_prices if k < d and daily_prices[k].get("is_published"))
+            if prior_pub_dates:
+                prior_pub_map = daily_prices[prior_pub_dates[-1]].get("items") or {}
+                changed_oil_codes = {
+                    oc for oc, val in new_map.items()
+                    if oc not in prior_pub_map or float(prior_pub_map[oc]) != float(val)
+                }
+            else:
+                changed_oil_codes = set(new_map.keys())
             daily_prices[d] = {
                 "price_date": d,
                 "region": "Vùng 1",
@@ -500,6 +509,9 @@ def apply_sync_to_state(db: dict, now_dt: datetime, trigger: str) -> tuple[dict,
                     add_notif(db, "publish", alert_level, d, u["unit_id"], recs, subj, body, run_at)
                     notified_count += 1
                 else:
+                    bound_set = set(u.get("bound_oil_codes") or [])
+                    if not (changed_oil_codes & bound_set):
+                        continue
                     active_cons = sorted(
                         (
                             c
